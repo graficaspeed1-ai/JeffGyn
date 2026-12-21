@@ -1,9 +1,18 @@
 {
   "appId": "ch.duartesantos.natogym",
-  "appName": "natoGym",
+  "appName": "JeffGyn",
   "webDir": "dist",
   "backgroundColor": "#0c0e12",
   "android": {
     "allowMixedContent": false
   }
 }
+
+
+
+
+
+
+
+
+
