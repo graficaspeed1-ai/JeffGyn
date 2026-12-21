@@ -29,7 +29,7 @@ const INVITE_ONLY = /^(1|true|yes|on)$/i.test(process.env.INVITE_ONLY || '');
 const SESSION_DAYS = Math.max(1, +(process.env.SESSION_DAYS || 90) || 90);
 const MAX_BODY = 5 * 1024 * 1024;
 // Secure cookies require HTTPS; over plain http://localhost the flag would drop the cookie
-const SECURE = /^https:/i.test(ORIGIN) ? ' Secure;' : '';
+const SECURE = /^https:/i.test(ORIGIN) ? ' Secure;' : ''; const SAME_SITE = SECURE ? 'None' : 'Lax'; const CORS_ORIGINS = new Set(['https://localhost', 'capacitor://localhost', 'http://localhost', ORIGIN, ...(process.env.CORS_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean)]); function corsHeaders(req) { const origin = req.headers.origin || ''; if (!CORS_ORIGINS.has(origin)) return {}; return { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Credentials': 'true', 'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Vary': 'Origin' }; }
 
 fs.mkdirSync(DATA, { recursive: true });
 
@@ -193,7 +193,7 @@ function readSession(req) {
   const cookies = Object.fromEntries((req.headers.cookie || '').split(';').map(c => {
     const i = c.indexOf('='); return i < 0 ? ['', ''] : [c.slice(0, i).trim(), c.slice(i + 1).trim()];
   }));
-  const tok = cookies.gymsid;
+  const bearer = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || ''); const tok = cookies.gymsid || (bearer ? bearer[1].trim() : '');
   if (!tok) return null;
   const payload = verifySig(tok);
   if (!payload) return null;
@@ -216,9 +216,9 @@ function requireAdmin(req, res) {
   return user;
 }
 function sessionCookie(user) {
-  return `gymsid=${makeSession(user)}; Path=/; Max-Age=${SESSION_DAYS * 86400}; HttpOnly;${SECURE} SameSite=Lax`;
+  return `gymsid=${makeSession(user)}; Path=/; Max-Age=${SESSION_DAYS * 86400}; HttpOnly;${SECURE} SameSite=${SAME_SITE}`;
 }
-const clearCookie = `gymsid=; Path=/; Max-Age=0; HttpOnly;${SECURE} SameSite=Lax`;
+const clearCookie = `gymsid=; Path=/; Max-Age=0; HttpOnly;${SECURE} SameSite=${SAME_SITE}`;
 
 /* ---------- challenge store (in-memory, 5 min TTL) ---------- */
 const authAttempts = new Map(); // short-lived in-memory brute-force throttling by IP + email
@@ -239,7 +239,7 @@ setInterval(() => { for (const [k, v] of challenges) if (v.exp < Date.now()) cha
 
 /* ---------- helpers ---------- */
 function json(res, code, obj, extraHeaders) {
-  const body = JSON.stringify(obj);
+  const setCookie = extraHeaders && extraHeaders['Set-Cookie']; const tokenMatch = obj && obj.user && setCookie ? /gymsid=([^;]+)/.exec(setCookie) : null; const body = JSON.stringify(tokenMatch ? { ...obj, token: tokenMatch[1] } : obj);
   res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...(extraHeaders || {}) });
   res.end(body);
 }
@@ -723,7 +723,7 @@ const routes = {
   }
 };
 
-http.createServer(async (req, res) => {
+http.createServer(async (req, res) => { for (const [k, v] of Object.entries(corsHeaders(req))) res.setHeader(k, v); if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
   const url = new URL(req.url, 'http://x');
   const key = req.method + ' ' + url.pathname;
   const handler = routes[key];
