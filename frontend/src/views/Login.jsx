@@ -1,6 +1,6 @@
 import { useStore, hasData } from '../store/useStore.js'
 import { useUI } from '../store/useUI.js'
-import { api } from '../lib/api.js'
+import { api, requireUser, isServerUnavailable, registerLocalAccount, loginLocalAccount, hasLocalAccount } from '../lib/api.js'
 import { t } from '../lib/i18n.js'
 import { useState, useEffect } from 'react'
 import Icon from '../components/Icon.jsx'
@@ -25,41 +25,56 @@ function RegisterSheet({ close }) {
     if (password !== confirm) return useUI.getState().toast('As senhas não conferem.')
     setBusy(true)
     try {
+      // Conta online primeiro; requireUser garante user.name válido.
       const result = await api('/api/auth/register', {
         method: 'POST',
         body: JSON.stringify({ name, email, password, code })
       })
-      setUser(result.user)
+      const user = requireUser(result)
+      setUser(user)
       close()
       if (hasData(useStore.getState().S)) {
         await pushState()
         useUI.getState().toast('Cadastro criado! Seus dados deste dispositivo foram associados à conta.')
       } else {
         await pullState()
-        useUI.getState().toast('Bem-vindo(a), ' + result.user.name + '!')
+        useUI.getState().toast('Bem-vindo(a), ' + user.name + '!')
       }
     } catch (e) {
-      useUI.getState().toast(e.message || 'Não foi possível criar a conta.')
+      if (!isServerUnavailable(e)) {
+        useUI.getState().toast(e.message || 'Não foi possível criar a conta.')
+        return
+      }
+      // Sem servidor: cria a conta local neste aparelho e entra.
+      try {
+        const user = await registerLocalAccount({ name, email, password })
+        setUser(user)
+        close()
+        useUI.getState().toast('Servidor indisponível: conta local criada neste aparelho, ' + user.name + '. Seus dados ficam salvos aqui.')
+      } catch (localError) {
+        useUI.getState().toast(localError.message || 'Não foi possível criar a conta local.')
+      }
     } finally { setBusy(false) }
   }
 
   return <>
-    <h3> criar sua conta </h3>
+    <h3>criar sua conta</h3>
     <div className="muted small" style={{ marginBottom: 14 }}>
       Cadastre seu nome, e-mail e uma senha. Você usará esses dados para entrar no JeffGyn.
+      Se o servidor estiver indisponível, a conta é criada localmente neste aparelho.
     </div>
     <input className="input" placeholder="Nome completo" maxLength={40} autoComplete="name" value={name} onChange={e => setName(e.target.value)} />
     <div style={{ height: 10 }} />
     <input className="input" type="email" placeholder="E-mail" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} />
     <div style={{ height: 10 }} />
     <div style={{ position: 'relative' }}>
-      <input className="input" style={{ paddingRight: 46 }} type={showPassword ? 'text' : 'password'} placeholder="Crie uma senha (mínimo 8 caracteres)" autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} />
-      <button type="button" aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'} title={showPassword ? 'Ocultar senha' : 'Mostrar senha'} onClick={() => setShowPassword(v => !v)} style={{ position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)', width: 36, height: 36, display: 'flex', alignItems: 'center', justifyContent: 'center', border: 0, borderRadius: 8, background: 'transparent', color: '#64748b', padding: 0, cursor: 'pointer', zIndex: 2, fontSize: 20 }}><span aria-hidden="true">{showPassword ? '🙈' : '👁️'}</span></button>
+      <input className="input" style={{ paddingRight: 46 }} type={showPassword ? 'text' : 'password'} placeholder="Crie uma senha (mín. 8 caracteres)" autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} />
+      <button type="button" aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'} title={showPassword ? 'Ocultar senha' : 'Mostrar senha'} onClick={() => setShowPassword(v => !v)} style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', border: 0, background: 'transparent', color: 'var(--muted)', padding: 6, cursor: 'pointer' }}><Icon name={showPassword ? 'eye-off' : 'eye'} /></button>
     </div>
     <div style={{ height: 10 }} />
     <div style={{ position: 'relative' }}>
-      <input className="input" style={{ paddingRight: 46 }} type={showConfirm ? 'text' : 'password'} placeholder="Confirme sua senha" autoComplete="new-password" value={confirm} onChange={e => setConfirm(e.target.value)} />
-      <button type="button" aria-label={showConfirm ? 'Ocultar confirmação da senha' : 'Mostrar confirmação da senha'} title={showConfirm ? 'Ocultar senha' : 'Mostrar senha'} onClick={() => setShowConfirm(v => !v)} style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', border: 0, background: 'transparent', color: 'var(--muted)', padding: 6, cursor: 'pointer' }}><Icon name={showConfirm ? 'eye-off' : 'eye'} /></button>
+      <input className="input" style={{ paddingRight: 46 }} type={showConfirm ? 'text' : 'password'} placeholder="Confirme a senha" autoComplete="new-password" value={confirm} onChange={e => setConfirm(e.target.value)} />
+      <button type="button" aria-label={showConfirm ? 'Ocultar confirmação da senha' : 'Mostrar confirmação da senha'} title={showConfirm ? 'Ocultar confirmação da senha' : 'Mostrar confirmação da senha'} onClick={() => setShowConfirm(v => !v)} style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', border: 0, background: 'transparent', color: 'var(--muted)', padding: 6, cursor: 'pointer' }}><Icon name={showConfirm ? 'eye-off' : 'eye'} /></button>
     </div>
     {inviteOnly && <>
       <div style={{ height: 10 }} />
@@ -78,6 +93,12 @@ export default function Login() {
   const [showPassword, setShowPassword] = useState(false)
   const [busy, setBusy] = useState(false)
 
+  const enterLocal = async () => {
+    const user = await loginLocalAccount({ email, password })
+    setUser(user)
+    useUI.getState().toast('Bem-vindo(a) de volta, ' + user.name + '! (conta local deste aparelho)')
+  }
+
   const signIn = async () => {
     if (busy) return
     setBusy(true)
@@ -86,10 +107,22 @@ export default function Login() {
         method: 'POST',
         body: JSON.stringify({ email, password })
       })
-      setUser(result.user)
+      const user = requireUser(result)
+      setUser(user)
       await pullState()
-      useUI.getState().toast('Bem-vindo(a) de volta, ' + result.user.name + '!')
+      useUI.getState().toast('Bem-vindo(a) de volta, ' + user.name + '!')
     } catch (e) {
+      // Sem servidor (ou conta online inexistente) com conta local neste
+      // aparelho: entra local em vez de mostrar erro técnico.
+      if (isServerUnavailable(e) || (e.status === 401 && hasLocalAccount(email))) {
+        try {
+          await enterLocal()
+          return
+        } catch (localError) {
+          useUI.getState().toast(isServerUnavailable(e) ? localError.message : (e.message || 'Não foi possível entrar.'))
+          return
+        }
+      }
       useUI.getState().toast(e.message || 'Não foi possível entrar.')
     } finally { setBusy(false) }
   }
@@ -117,6 +150,7 @@ export default function Login() {
       <div style={{ height: 10 }} />
       <div className="dim small" style={{ marginTop: 22, lineHeight: 1.5 }}>
         Acesse com seu e-mail e senha. Cada aluno tem seus próprios treinos.
+        Sem internet ou com o servidor fora do ar, você entra com a conta local deste aparelho.
       </div>
     </div>
   )
