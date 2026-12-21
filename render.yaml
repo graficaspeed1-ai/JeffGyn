@@ -1,0 +1,31 @@
+# JeffGyn online — um único serviço web no Render entrega o frontend
+# (build do Vite) e a API (api/server.js) na mesma origem, via Dockerfile.
+# Endereço publicado: https://jeffgyn.onrender.com
+# O APK Android aponta para esse endereço (VITE_API_BASE no workflow
+# Build Android APK; padrão também em frontend/src/lib/api.js).
+#
+# Como publicar/republicar: Render Dashboard > New > Blueprint >
+# selecionar este repositório (graficaspeed1-ai/JeffGyn). Com o serviço
+# conectado ao GitHub, cada push na main faz deploy automático.
+#
+# ATENÇÃO (dados): no plano free o disco é efêmero — contas e dados em
+# DATA_DIR somem a cada redeploy/reinício. Para uso real, suba para um
+# plano pago (starter) e descomente o bloco disk abaixo, ou migre o
+# banco para um serviço externo. Sem isso, o online serve para teste.
+services:
+  - type: web
+    name: jeffgyn
+    runtime: docker
+    plan: free
+    branch: main
+    autoDeploy: true
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATA_DIR
+        value: /data
+    # disk:
+    #   name: jeffgyn-data
+    #   mountPath: /data
+    #   sizeGB: 1
