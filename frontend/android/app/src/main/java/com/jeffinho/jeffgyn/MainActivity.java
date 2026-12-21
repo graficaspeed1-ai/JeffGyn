@@ -1,4 +1,4 @@
-package ch.duartesantos.opengym;
+package com.jeffinho.jeffgyn;
 
 import com.getcapacitor.BridgeActivity;
 
