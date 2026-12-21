@@ -31,7 +31,12 @@ jobs:
       - name: Instalar dependências
         run: npm ci
 
+      # O APK roda em https://localhost (Capacitor): sem VITE_API_BASE ele
+      # chamaria a API por caminho relativo e o login quebrava. Aponta para
+      # o servidor publicado no Render (variável do repo pode sobrescrever).
       - name: Build web (modo mobile) + cap sync
+        env:
+          VITE_API_BASE: ${{ vars.VITE_API_BASE || 'https://jeffgyn.onrender.com' }}
         run: npm run build:mobile
 
       - name: Compilar APK (debug, já assinado e instalável)
