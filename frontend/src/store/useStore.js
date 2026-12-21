@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { api } from '../lib/api.js'
+import { api, isLocalUser, clearSessionToken } from '../lib/api.js'
 import { localTZ } from '../lib/format.js'
 import { registerCustom } from '../lib/exercises.js'
 import { DEMO, DEMO_SEEDED } from '../lib/demo.js'
@@ -71,7 +71,7 @@ export const useStore = create((set, get) => {
   })
 
   // Everything a sign-out leaves behind on this device, whichever way it was triggered.
-  const clearLocalSession = () => {
+  const clearLocalSession = () => { clearSessionToken()
     get().setUser(null)
     localStorage.removeItem('gym_guest')
     localStorage.removeItem('gym_dirty')
@@ -102,12 +102,12 @@ export const useStore = create((set, get) => {
     },
 
     async pushState() {
-      if (!get().user) return
+      if (!get().user || isLocalUser(get().user)) return
       clearTimeout(pushTm)
       try { await api('/api/data', { method: 'PUT', body: JSON.stringify({ state: get().S }) }); localStorage.removeItem('gym_dirty') }
       catch (e) { localStorage.setItem('gym_dirty', '1') }
     },
-    async pullState() {
+    async pullState() { if (isLocalUser(get().user)) return
       try {
         const { state } = await api('/api/data')
         const S = get().S
@@ -157,7 +157,7 @@ export const useStore = create((set, get) => {
         } else if (hasData(S)) {
           nativeSave(S)   // first run after an update from a file-less version: seed the mirror
         }
-        get().setGuest(false)
+        get().setGuest(false); if (get().user && !isLocalUser(get().user)) { (async () => { try { const me = await api('/api/me'); if (me.user && me.user.name) { get().setUser(me.user); await get().pullState() } } catch (e) { if (e.status === 401) get().setUser(null) } })() }
         syncReminder(get().S)
         set({ ready: true })
         return
@@ -174,7 +174,7 @@ export const useStore = create((set, get) => {
       }
       try {
         const me = await api('/api/me')
-        get().setUser(me.user)
+        if (me.user && me.user.name) { get().setUser(me.user) } else { get().setUser(null) }
         await get().pullState()
         // Re-stamp the reminder's timezone on every load — keeps it correct if you're travelling,
         // without needing to revisit Settings.
