@@ -1,0 +1,55 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:        # botão "Run workflow" na aba Actions
+  push:
+    tags: ['v*']            # ao criar uma tag (ex.: v1.2.4) também publica em Releases
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Build web (modo mobile) + cap sync
+        run: npm run build:mobile
+
+      - name: Compilar APK (debug, já assinado e instalável)
+        working-directory: frontend/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Renomear APK
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk JeffGym.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JeffGym-apk
+          path: frontend/JeffGym.apk
+
+      - name: Publicar em Releases (somente em tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: frontend/JeffGym.apk
