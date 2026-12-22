@@ -64,18 +64,22 @@ export function TextArea({ className = '', ...rest }) {
 // is a real button (keyboard reachable, aria-pressed + aria-controls) with a
 // 44px hit target, and mousedown is prevented so tapping it doesn't blur the
 // field or dismiss the on-screen keyboard.
-export function PasswordField({ className = '', showLabel = 'Mostrar senha', hideLabel = 'Ocultar senha', style, ...rest }) {
+export function PasswordField({ className = '', showLabel = 'Mostrar senha', hideLabel = 'Ocultar senha', style, inputRef, ...rest }) {
   const [show, setShow] = useState(false)
   const id = useId()
   const label = show ? hideLabel : showLabel
   return (
     <div style={{ position: 'relative' }}>
       <input
+        ref={inputRef}
         id={id}
         className={'input ' + className}
         style={{ paddingRight: 52, ...style }}
         type={show ? 'text' : 'password'}
         {...rest}
+        autoCapitalize="none"
+        autoCorrect="off"
+        spellCheck={false}
       />
       <button
         type="button"

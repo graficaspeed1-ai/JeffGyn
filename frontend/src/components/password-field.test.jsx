@@ -25,6 +25,11 @@ describe('PasswordField', () => {
     expect(html).toContain('aria-pressed="false"')
     expect(html).toContain('aria-controls=')
     expect(html).toContain('<svg')
+    // Android keyboard must not capitalize/correct the password, especially
+    // with the eye open (type=text) — that made the APK reject a password
+    // that worked on the web.
+    expect(html).toContain('autoCapitalize="none"')
+    expect(html).toContain('autoCorrect="off"')
   })
 
   it('uses custom labels (e.g. confirm password / API key)', () => {
