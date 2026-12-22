@@ -37,12 +37,13 @@ const serverUnavailable = () => {
 
 export async function api(path, opts = {}) {
   const url = path.startsWith('http') ? path : (API_BASE + path)
-  const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) }
+  const headers = { 'Content-Type': 'application/json', ...(API_BASE ? { 'X-JeffGyn-Client': 'app' } : {}), ...(opts.headers || {}) }
   const token = sessionToken()
   if (token && !headers.Authorization) headers.Authorization = 'Bearer ' + token
   let r
+  const { timeoutMs = 30000, ...fetchOpts } = opts
   try {
-    r = await fetch(url, { credentials: 'include', ...opts, headers })
+    r = await fetch(url, { credentials: 'include', ...fetchOpts, headers, signal: AbortSignal.timeout(timeoutMs) })
   } catch {
     throw serverUnavailable()
   }
@@ -81,11 +82,24 @@ const readLocalAccounts = () => {
 const writeLocalAccounts = list => localStorage.setItem(LOCAL_KEY, JSON.stringify(list))
 const normalizeEmail = email => String(email || '').trim().toLowerCase()
 
+// Local-account password hashing: PBKDF2-SHA256 (210k rounds) via WebCrypto.
+// Accounts created by older builds used a single SHA-256 round; they still
+// verify (legacyHashPassword) and are re-hashed on the next successful login.
+const PBKDF2_ROUNDS = 210000
+const hex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('')
 async function hashPassword(password, salt) {
+  if (window.crypto && crypto.subtle) {
+    const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits'])
+    const bits = await crypto.subtle.deriveBits(
+      { name: 'PBKDF2', hash: 'SHA-256', salt: new TextEncoder().encode(salt), iterations: PBKDF2_ROUNDS }, key, 256)
+    return 'pbkdf2$' + PBKDF2_ROUNDS + '$' + hex(bits)
+  }
+  return legacyHashPassword(password, salt)
+}
+async function legacyHashPassword(password, salt) {
   const input = salt + ':' + password
   if (window.crypto && crypto.subtle) {
-    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input))
-    return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('')
+    return hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input)))
   }
   let h1 = 0x811c9dc5, h2 = 0x01000193
   for (let round = 0; round < 1000; round++) {
@@ -95,6 +109,12 @@ async function hashPassword(password, salt) {
     }
   }
   return h1.toString(16) + h2.toString(16)
+}
+const timingSafeEq = (a, b) => {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false
+  let diff = 0
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i)
+  return diff === 0
 }
 
 const publicLocalUser = account => ({ id: account.id, name: account.name, email: account.email, local: true })
@@ -111,7 +131,7 @@ export async function registerLocalAccount({ name, email, password }) {
   }
   const salt = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('')
   const account = {
-    id: 'local-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
+    id: 'local-' + [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, '0')).join(''),
     name: cleanName,
     email: cleanEmail,
     salt,
@@ -125,12 +145,20 @@ export async function registerLocalAccount({ name, email, password }) {
 
 export async function loginLocalAccount({ email, password }) {
   const cleanEmail = normalizeEmail(email)
-  const account = readLocalAccounts().find(a => a.email === cleanEmail)
+  const accounts = readLocalAccounts()
+  const account = accounts.find(a => a.email === cleanEmail)
   if (!account) {
     throw new Error('Conta local não encontrada neste aparelho. Toque em Criar conta para cadastrar, ou tente o login online quando o servidor voltar.')
   }
-  const hash = await hashPassword(String(password || ''), account.salt)
-  if (hash !== account.passwordHash) throw new Error('E-mail ou senha incorretos para a conta local deste aparelho.')
+  const stored = String(account.passwordHash || '')
+  const hash = stored.startsWith('pbkdf2$')
+    ? await hashPassword(String(password || ''), account.salt)
+    : await legacyHashPassword(String(password || ''), account.salt)
+  if (!timingSafeEq(hash, stored)) throw new Error('E-mail ou senha incorretos para a conta local deste aparelho.')
+  if (!stored.startsWith('pbkdf2$')) {   // upgrade legacy hash in place
+    account.passwordHash = await hashPassword(String(password || ''), account.salt)
+    writeLocalAccounts(accounts)
+  }
   return publicLocalUser(account)
 }
 
