@@ -38,12 +38,15 @@ const serverUnavailable = () => {
 export async function api(path, opts = {}) {
   const url = path.startsWith('http') ? path : (API_BASE + path)
   const headers = { 'Content-Type': 'application/json', ...(API_BASE ? { 'X-JeffGyn-Client': 'app' } : {}), ...(opts.headers || {}) }
-  const token = sessionToken()
+  const isAuthEntry = path === '/api/auth/login' || path === '/api/auth/register'
+  if (isAuthEntry) clearSessionToken()
+  const token = isAuthEntry ? null : sessionToken()
   if (token && !headers.Authorization) headers.Authorization = 'Bearer ' + token
   let r
   const { timeoutMs = 30000, ...fetchOpts } = opts
   try {
-    r = await fetch(url, { credentials: 'include', ...fetchOpts, headers, signal: AbortSignal.timeout(timeoutMs) })
+    const signal = typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(timeoutMs) : undefined
+    r = await fetch(url, { credentials: 'include', ...fetchOpts, headers, ...(signal ? { signal } : {}) })
   } catch {
     throw serverUnavailable()
   }
