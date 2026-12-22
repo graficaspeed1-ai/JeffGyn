@@ -19,10 +19,19 @@ export const DEF = {
 }
 const clone = o => JSON.parse(JSON.stringify(o))
 
+const OWNER_KEY = 'gym_state_owner'
+export function sanitizeState(raw) {
+  const base = clone(DEF)
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return base
+  const S = Object.assign(base, raw)
+  for (const k of ['bodyweight', 'routines', 'workouts', 'customEx']) if (!Array.isArray(S[k])) S[k] = []
+  for (const k of ['week', 'dayPlan', 'exWeights', 'profile', 'reminder']) if (!S[k] || typeof S[k] !== 'object' || Array.isArray(S[k])) S[k] = clone(DEF[k])
+  return S
+}
 function loadState() {
   try {
     const raw = localStorage.getItem(KEY)
-    if (raw) return Object.assign(clone(DEF), JSON.parse(raw))
+    if (raw) return sanitizeState(JSON.parse(raw))
   } catch (e) { /* ignore */ }
   return clone(DEF)
 }
@@ -43,7 +52,7 @@ export const useStore = create((set, get) => {
   const persist = (S, push = true) => {
     S._ts = Date.now()
     registerCustom(S.customEx)
-    localStorage.setItem(KEY, JSON.stringify(S))
+    try { localStorage.setItem(KEY, JSON.stringify(S)) } catch (e) { /* quota/private mode: keep running in memory */ }
     set({ S })
     if (MOBILE) nativePersist()
     if (push && get().user) {
@@ -76,6 +85,7 @@ export const useStore = create((set, get) => {
     localStorage.removeItem('gym_guest')
     localStorage.removeItem('gym_dirty')
     localStorage.removeItem(KEY)
+    localStorage.removeItem(OWNER_KEY)
     persist(clone(DEF), false)
   }
 
@@ -96,8 +106,18 @@ export const useStore = create((set, get) => {
     setGuest(v) { localStorage.removeItem('gym_guest'); set({}) },
 
     setUser(u) {
-      if (u) { localStorage.setItem('gym_user', JSON.stringify(u)); localStorage.removeItem('gym_guest') }
-      else localStorage.removeItem('gym_user')
+      if (u) {
+        // State on this device belongs to whoever last owned it. A different
+        // account signing in must never inherit (or push over its own server
+        // data) the previous person's workouts.
+        const owner = localStorage.getItem(OWNER_KEY)
+        if (owner && owner !== u.id) {
+          localStorage.removeItem('gym_dirty')
+          persist(clone(DEF), false)
+        }
+        localStorage.setItem(OWNER_KEY, u.id)
+        localStorage.setItem('gym_user', JSON.stringify(u)); localStorage.removeItem('gym_guest')
+      } else localStorage.removeItem('gym_user')
       set({ user: u })
     },
 
@@ -105,7 +125,10 @@ export const useStore = create((set, get) => {
       if (!get().user || isLocalUser(get().user)) return
       clearTimeout(pushTm)
       try { await api('/api/data', { method: 'PUT', body: JSON.stringify({ state: get().S }) }); localStorage.removeItem('gym_dirty') }
-      catch (e) { localStorage.setItem('gym_dirty', '1') }
+      catch (e) {
+        if (e.status === 409) { localStorage.removeItem('gym_dirty'); await get().pullState() }
+        else localStorage.setItem('gym_dirty', '1')
+      }
     },
     async pullState() { if (isLocalUser(get().user)) return
       try {
@@ -114,7 +137,7 @@ export const useStore = create((set, get) => {
         const dirty = localStorage.getItem('gym_dirty') === '1'
         if (state && (!hasData(S) || ((state._ts || 0) >= (S._ts || 0) && !dirty))) {
           const active = S.active
-          const next = Object.assign(clone(DEF), state)
+          const next = sanitizeState(state)
           if (active) next.active = active
           persist(next, false)
         } else if (hasData(S)) { await get().pushState() }
@@ -142,7 +165,7 @@ export const useStore = create((set, get) => {
     async resetDemo() {
       const { buildDemoState } = await import('../lib/demoSeed.js')
       localStorage.removeItem('gym_dirty')
-      persist(Object.assign(clone(DEF), buildDemoState()), false)
+      persist(sanitizeState(buildDemoState()), false)
     },
 
     // Boot: ask the server who we are, then pull.
@@ -153,7 +176,7 @@ export const useStore = create((set, get) => {
         const saved = await nativeLoad()
         const S = get().S
         if (saved && (!hasData(S) || (saved._ts || 0) >= (S._ts || 0))) {
-          persist(Object.assign(clone(DEF), saved), false)
+          persist(sanitizeState(saved), false)
         } else if (hasData(S)) {
           nativeSave(S)   // first run after an update from a file-less version: seed the mirror
         }
