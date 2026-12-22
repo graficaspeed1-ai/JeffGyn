@@ -2,7 +2,7 @@ import { useStore, hasData } from '../store/useStore.js'
 import { useUI } from '../store/useUI.js'
 import { api, requireUser, isServerUnavailable, registerLocalAccount, loginLocalAccount, hasLocalAccount } from '../lib/api.js'
 import { t } from '../lib/i18n.js'
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import Icon from '../components/Icon.jsx'
 import { Button, PasswordField } from '../components/ui.jsx'
 
@@ -15,11 +15,21 @@ function RegisterSheet({ close }) {
   const [code, setCode] = useState('')
   const [inviteOnly, setInviteOnly] = useState(false)
   const [busy, setBusy] = useState(false)
+  const nameRef = useRef(null); const emailRef = useRef(null)
+  const passwordRef = useRef(null); const confirmRef = useRef(null); const codeRef = useRef(null)
 
   useEffect(() => { api('/api/config').then(c => setInviteOnly(!!c.invite_only)).catch(() => {}) }, [])
 
   const submit = async () => {
     if (busy) return
+    // Lê o valor real dos campos: o preenchimento automático do Android
+    // (WebView) pode preencher sem disparar o onChange do React, e o estado
+    // ficaria vazio mesmo com a tela preenchida.
+    const name = (nameRef.current?.value ?? '').trim()
+    const email = (emailRef.current?.value ?? '').trim().toLowerCase()
+    const password = passwordRef.current?.value ?? ''
+    const confirm = confirmRef.current?.value ?? ''
+    const code = (codeRef.current?.value ?? '').trim().toUpperCase()
     if (password !== confirm) return useUI.getState().toast('As senhas não conferem.')
     setBusy(true)
     try {
@@ -61,16 +71,16 @@ function RegisterSheet({ close }) {
       Cadastre seu nome, e-mail e uma senha. Você usará esses dados para entrar no JeffGyn.
       Se o servidor estiver indisponível, a conta é criada localmente neste aparelho.
     </div>
-    <input className="input" placeholder="Nome completo" maxLength={40} autoComplete="name" value={name} onChange={e => setName(e.target.value)} />
+    <input ref={nameRef} className="input" name="name" placeholder="Nome completo" maxLength={40} autoComplete="name" value={name} onChange={e => setName(e.target.value)} />
     <div style={{ height: 10 }} />
-    <input className="input" type="email" placeholder="E-mail" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} />
+    <input ref={emailRef} className="input" type="email" name="email" placeholder="E-mail" autoComplete="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={email} onChange={e => setEmail(e.target.value)} />
     <div style={{ height: 10 }} />
-    <PasswordField placeholder="Crie uma senha (mín. 8 caracteres)" autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} />
+    <PasswordField inputRef={passwordRef} name="password" placeholder="Crie uma senha (mín. 8 caracteres)" autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} />
     <div style={{ height: 10 }} />
-    <PasswordField placeholder="Confirme a senha" autoComplete="new-password" value={confirm} onChange={e => setConfirm(e.target.value)} showLabel="Mostrar confirmação da senha" hideLabel="Ocultar confirmação da senha" />
+    <PasswordField inputRef={confirmRef} name="confirm-password" placeholder="Confirme a senha" autoComplete="new-password" value={confirm} onChange={e => setConfirm(e.target.value)} showLabel="Mostrar confirmação da senha" hideLabel="Ocultar confirmação da senha" />
     {inviteOnly && <>
       <div style={{ height: 10 }} />
-      <input className="input" placeholder="Código de convite" maxLength={40} value={code} onChange={e => setCode(e.target.value.toUpperCase())} />
+      <input ref={codeRef} className="input" placeholder="Código de convite" maxLength={40} autoCapitalize="characters" autoCorrect="off" spellCheck={false} value={code} onChange={e => setCode(e.target.value.toUpperCase())} />
     </>}
     <div style={{ height: 14 }} />
     <Button variant="primary" onClick={submit} disabled={busy}>{busy ? 'Criando conta…' : 'Criar minha conta'}</Button>
@@ -83,8 +93,9 @@ export default function Login() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
+  const emailRef = useRef(null); const passwordRef = useRef(null)
 
-  const enterLocal = async () => {
+  const enterLocal = async (email, password) => {
     const user = await loginLocalAccount({ email, password })
     setUser(user)
     useUI.getState().toast('Bem-vindo(a) de volta, ' + user.name + '! (conta local deste aparelho)')
@@ -92,6 +103,9 @@ export default function Login() {
 
   const signIn = async () => {
     if (busy) return
+    // Valor real dos campos (autofill do Android pode não atualizar o estado).
+    const email = (emailRef.current?.value ?? '').trim().toLowerCase()
+    const password = passwordRef.current?.value ?? ''
     setBusy(true)
     try {
       const result = await api('/api/auth/login', {
@@ -107,7 +121,7 @@ export default function Login() {
       // aparelho: entra local em vez de mostrar erro técnico.
       if (isServerUnavailable(e) || (e.status === 401 && hasLocalAccount(email))) {
         try {
-          await enterLocal()
+          await enterLocal(email, password)
           return
         } catch (localError) {
           useUI.getState().toast(isServerUnavailable(e) ? localError.message : (e.message || 'Não foi possível entrar.'))
@@ -128,9 +142,9 @@ export default function Login() {
     <div className="narrow" style={wrap}>
       {head}
       <div className="muted" style={{ marginBottom: 24 }}>Seus treinos. Seus pesos. Seu perfil.</div>
-      <input className="input" type="email" placeholder="Seu e-mail" autoComplete="username" value={email} onChange={e => setEmail(e.target.value)} onKeyDown={e => e.key === 'Enter' && signIn()} />
+      <input ref={emailRef} className="input" type="email" name="email" placeholder="Seu e-mail" autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={email} onChange={e => setEmail(e.target.value)} onKeyDown={e => e.key === 'Enter' && signIn()} />
       <div style={{ height: 10 }} />
-      <PasswordField placeholder="Sua senha" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} onKeyDown={e => e.key === 'Enter' && signIn()} />
+      <PasswordField inputRef={passwordRef} name="password" placeholder="Sua senha" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} onKeyDown={e => e.key === 'Enter' && signIn()} />
       <div style={{ height: 14 }} />
       <Button variant="primary" icon="person" onClick={signIn} disabled={busy}>{busy ? 'Entrando…' : 'Entrar com e-mail e senha'}</Button>
       <div style={{ height: 10 }} />
