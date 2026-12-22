@@ -7,7 +7,7 @@ import { fmtDate, fmtNum, fmtVol, fmtDur } from '../lib/format.js'
 import { workoutVolume, setsDone } from '../lib/history.js'
 import { confirmSheet } from '../sheets.jsx'
 import Icon from '../components/Icon.jsx'
-import { Button } from '../components/ui.jsx'
+import { Button, PasswordField } from '../components/ui.jsx'
 
 // Admin-only operator dashboard (owner passkey + admin flag; guarded again server-side).
 // Deliberately English-only — it isn't part of the translated end-user surface, so it stays
@@ -159,7 +159,7 @@ function AIKeyCard() {
     <label className="small">Modelo</label>
     <input className="input" value={model} onChange={e => setModel(e.target.value)} placeholder={selected.model} style={{ margin: '5px 0 10px' }} />
     <label className="small">Chave da API</label>
-    <input className="input" type="password" autoComplete="new-password" value={key} onChange={e => setKey(e.target.value)} placeholder={selected.hint} />
+    <PasswordField autoComplete="off" value={key} onChange={e => setKey(e.target.value)} placeholder={selected.hint} showLabel="Mostrar chave da API" hideLabel="Ocultar chave da API" />
     <div className="row" style={{ gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
       <Button variant="primary" size="sm" onClick={save} disabled={busy || !key.trim()}>Salvar e ativar</Button>
       {configured[provider] && <Button size="sm" variant="tinted" onClick={activate} disabled={busy}>Usar este provedor</Button>}
