@@ -29,7 +29,7 @@ const INVITE_ONLY = /^(1|true|yes|on)$/i.test(process.env.INVITE_ONLY || '');
 const SESSION_DAYS = Math.max(1, +(process.env.SESSION_DAYS || 90) || 90);
 const MAX_BODY = 5 * 1024 * 1024;
 // Secure cookies require HTTPS; over plain http://localhost the flag would drop the cookie
-const SECURE = /^https:/i.test(ORIGIN) ? ' Secure;' : ''; const SAME_SITE = SECURE ? 'None' : 'Lax'; const CORS_ORIGINS = new Set(['https://localhost', 'capacitor://localhost', 'http://localhost', ORIGIN, ...(process.env.CORS_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean)]); function corsHeaders(req) { const origin = req.headers.origin || ''; if (!CORS_ORIGINS.has(origin)) return {}; return { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Credentials': 'true', 'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, Authorization', 'Vary': 'Origin' }; }
+const SECURE = /^https:/i.test(ORIGIN) ? ' Secure;' : ''; const SAME_SITE = 'Lax'; const CORS_ORIGINS = new Set(['https://localhost', 'capacitor://localhost', ORIGIN, ...(process.env.CORS_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean)]); function corsHeaders(req) { const origin = req.headers.origin || ''; if (!CORS_ORIGINS.has(origin)) return {}; return { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Credentials': 'true', 'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-JeffGyn-Client', 'Vary': 'Origin' }; }
 
 fs.mkdirSync(DATA, { recursive: true });
 
@@ -40,7 +40,17 @@ const SECRET = fs.readFileSync(secretFile, 'utf8').trim();
 
 const dbFile = path.join(DATA, 'db.json');
 let db = { users: [], creds: [], subs: [], invites: [] };
-try { db = JSON.parse(fs.readFileSync(dbFile, 'utf8')); } catch {}
+try { db = JSON.parse(fs.readFileSync(dbFile, 'utf8')); }
+catch (e) {
+  if (fs.existsSync(dbFile)) {
+    const backup = dbFile + '.corrupt-' + Date.now();
+    try { fs.copyFileSync(dbFile, backup); } catch {}
+    console.error('db.json unreadable, preserved copy at', backup, e.message);
+  }
+}
+if (!db || typeof db !== 'object' || Array.isArray(db)) db = { users: [], creds: [], subs: [], invites: [] };
+db.users = Array.isArray(db.users) ? db.users : [];
+db.creds = Array.isArray(db.creds) ? db.creds : [];
 db.subs = db.subs || [];
 db.invites = db.invites || [];
 db.settings = db.settings || {}; db.settings.aiKeys = db.settings.aiKeys || {}; db.settings.aiModels = db.settings.aiModels || {};
@@ -64,8 +74,10 @@ function decryptSetting(value) {
 function saveDb() { atomicWrite(dbFile, JSON.stringify(db, null, 2)); }
 function atomicWrite(file, content) {
   const tmp = file + '.tmp';
-  fs.writeFileSync(tmp, content);
+  const fd = fs.openSync(tmp, 'w', 0o600);
+  try { fs.writeSync(fd, content); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
   fs.renameSync(tmp, file);
+  try { fs.chmodSync(file, 0o600); } catch {}
 }
 const stateFile = uid => path.join(DATA, 'state-' + uid.replace(/[^a-zA-Z0-9_-]/g, '') + '.json');
 function readState(uid) {
@@ -136,7 +148,7 @@ function userNow(tz) {
       year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'
     }).formatToParts(new Date());
     const g = t => parts.find(p => p.type === t)?.value;
-    return { date: `${g('year')}-${g('month')}-${g('day')}`, hhmm: `${g('hour')}:${g('minute')}` };
+    return { date: `${g('year')}-${g('month')}-${g('day')}`, hhmm: `${String(+g('hour') % 24).padStart(2, '0')}:${g('minute')}` };
   } catch { return null; } // unknown/invalid tz string — skip this user rather than guess
 }
 setInterval(() => {
@@ -222,9 +234,22 @@ const clearCookie = `gymsid=; Path=/; Max-Age=0; HttpOnly;${SECURE} SameSite=${S
 
 /* ---------- challenge store (in-memory, 5 min TTL) ---------- */
 const authAttempts = new Map(); // short-lived in-memory brute-force throttling by IP + email
-setInterval(() => { for (const [k, v] of authAttempts) if (v.until < Date.now() && v.count === 0) authAttempts.delete(k); }, 60000).unref();
+setInterval(() => { const now = Date.now(); for (const [k, v] of authAttempts) if (v.until < now && (v.seen || 0) < now - 3600000) authAttempts.delete(k); }, 60000).unref();
+// Generic per-key sliding-window limiter for unauthenticated/abusable routes
+// (register, passkey options, AI generation). In-memory: resets on restart.
+const rateBuckets = new Map();
+function rateLimited(key, limit, windowMs) {
+  const now = Date.now();
+  const hits = (rateBuckets.get(key) || []).filter(t => t > now - windowMs);
+  if (hits.length >= limit) { rateBuckets.set(key, hits); return true; }
+  hits.push(now); rateBuckets.set(key, hits);
+  return false;
+}
+setInterval(() => { const now = Date.now(); for (const [k, v] of rateBuckets) { const hits = v.filter(t => t > now - 3600000); if (hits.length) rateBuckets.set(k, hits); else rateBuckets.delete(k); } }, 60000).unref();
+const clientIp = req => String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown').split(',').map(x => x.trim()).filter(Boolean).pop() || 'unknown';
 const challenges = new Map(); // cid -> {challenge, name?, uid?, exp}
 function putChallenge(data) {
+  if (challenges.size > 5000) { const now = Date.now(); for (const [k, v] of challenges) if (v.exp < now) challenges.delete(k); }
   const cid = crypto.randomBytes(16).toString('base64url');
   challenges.set(cid, { ...data, exp: Date.now() + 5 * 60000 });
   return cid;
@@ -239,23 +264,32 @@ setInterval(() => { for (const [k, v] of challenges) if (v.exp < Date.now()) cha
 
 /* ---------- helpers ---------- */
 function json(res, code, obj, extraHeaders) {
-  const setCookie = extraHeaders && extraHeaders['Set-Cookie']; const tokenMatch = obj && obj.user && setCookie ? /gymsid=([^;]+)/.exec(setCookie) : null; const body = JSON.stringify(tokenMatch ? { ...obj, token: tokenMatch[1] } : obj);
-  res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...(extraHeaders || {}) });
+  // Bearer token in the body is only for the mobile app (X-JeffGyn-Client: app);
+  // the web session stays cookie-only (HttpOnly), never readable by page script.
+  const headers = { ...(extraHeaders || {}) };
+  const includeToken = headers['X-Include-Token'] === '1'; delete headers['X-Include-Token'];
+  const setCookie = headers['Set-Cookie']; const tokenMatch = includeToken && obj && obj.user && setCookie ? /gymsid=([^;]+)/.exec(setCookie) : null; const body = JSON.stringify(tokenMatch ? { ...obj, token: tokenMatch[1] } : obj);
+  res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...headers });
   res.end(body);
 }
 function readBody(req) {
   return new Promise((resolve, reject) => {
-    let size = 0; const chunks = [];
+    let size = 0; const chunks = []; let settled = false;
+    const fail = e => { if (!settled) { settled = true; reject(e); } };
+    const timer = setTimeout(() => fail(new Error('body timeout')), 30000);
+    timer.unref?.();
     req.on('data', d => {
       size += d.length;
-      if (size > MAX_BODY) { reject(new Error('body too large')); req.destroy(); return; }
+      if (size > MAX_BODY) { clearTimeout(timer); fail(new Error('body too large')); req.resume(); return; }
       chunks.push(d);
     });
     req.on('end', () => {
-      try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}); }
+      clearTimeout(timer);
+      if (settled) return; settled = true;
+      try { const v = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}; resolve(v && typeof v === 'object' && !Array.isArray(v) ? v : {}); }
       catch { reject(new Error('bad json')); }
     });
-    req.on('error', reject);
+    req.on('error', e => { clearTimeout(timer); fail(e); });
   });
 }
 const b64uToBuf = s => Buffer.from(s, 'base64url');
@@ -275,7 +309,7 @@ setInterval(() => { for (const [k, v] of presence) if (Date.now() - v.updatedAt 
 
 /* ---------- routes ---------- */
 const routes = {
-  'GET /api/health': async (req, res) => json(res, 200, { ok: true, users: db.users.length }),
+  'GET /api/health': async (req, res) => json(res, 200, { ok: true }),
 
   // Public config the login screen needs before anyone is signed in.
   'GET /api/config': async (req, res) => json(res, 200, { invite_only: INVITE_ONLY }),
@@ -288,6 +322,7 @@ const routes = {
 
   // Email + password accounts. Passwords are stored as scrypt hashes, never plaintext.
   'POST /api/auth/register': async (req, res) => {
+    if (rateLimited('register:' + clientIp(req), 10, 3600000)) return json(res, 429, { error: 'Muitas tentativas de cadastro. Aguarde e tente novamente.' });
     const body = await readBody(req);
     const name = String(body.name || '').trim().slice(0, 40);
     const email = String(body.email || '').trim().toLowerCase().slice(0, 254);
@@ -301,6 +336,8 @@ const routes = {
       return json(res, 403, { error: 'É necessário um código de convite válido.' });
     const salt = crypto.randomBytes(16).toString('hex');
     const passwordHash = await new Promise((resolve, reject) => crypto.scrypt(password, salt, 64, (err, key) => err ? reject(err) : resolve(key.toString('hex'))));
+    // Re-check after the scrypt await: a concurrent signup may have taken this e-mail meanwhile.
+    if (db.users.some(u => u.email === email)) return json(res, 409, { error: 'Este e-mail já possui cadastro. Entre na sua conta.' });
     const user = { id: crypto.randomBytes(12).toString('base64url'), name, email, passwordSalt: salt, passwordHash, created: new Date().toISOString() };
     // The first account on a fresh installation becomes the gym administrator.
     if (!db.users.some(isAdmin)) user.admin = true;
@@ -311,35 +348,38 @@ const routes = {
     }
     db.users.push(user);
     saveDb();
-    json(res, 201, { user: { id: user.id, name: user.name, admin: isAdmin(user) } }, { 'Set-Cookie': sessionCookie(user) });
+    json(res, 201, { user: { id: user.id, name: user.name, admin: isAdmin(user) } }, { 'Set-Cookie': sessionCookie(user), 'X-Include-Token': req.headers['x-jeffgyn-client'] === 'app' ? '1' : '0' });
   },
 
   'POST /api/auth/login': async (req, res) => {
     const body = await readBody(req);
     const email = String(body.email || '').trim().toLowerCase().slice(0, 254);
     const password = String(body.password || '');
-    const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown').split(',')[0].trim();
+    const ip = clientIp(req);
     const key = ip + ':' + email;
     const attempt = authAttempts.get(key) || { count: 0, until: 0 };
     if (attempt.until > Date.now()) return json(res, 429, { error: 'Muitas tentativas. Aguarde 15 minutos e tente novamente.' });
     const user = db.users.find(u => u.email === email && u.passwordHash && u.passwordSalt);
     let valid = false;
-    if (user && password.length <= 200) {
-      const hash = await new Promise((resolve, reject) => crypto.scrypt(password, user.passwordSalt, 64, (err, value) => err ? reject(err) : resolve(value)));
-      const expected = Buffer.from(user.passwordHash, 'hex');
-      valid = expected.length === hash.length && crypto.timingSafeEqual(expected, hash);
+    if (password.length <= 200) {
+      // Always run scrypt (dummy salt/hash for unknown e-mail) so response
+      // timing does not reveal whether the account exists.
+      const hash = await new Promise((resolve, reject) => crypto.scrypt(password, user ? user.passwordSalt : 'jeffgyn-dummy-salt', 64, (err, value) => err ? reject(err) : resolve(value)));
+      const expected = user ? Buffer.from(user.passwordHash, 'hex') : Buffer.alloc(64);
+      valid = !!user && expected.length === hash.length && crypto.timingSafeEqual(expected, hash);
     }
     if (!valid || user.disabled) {
-      attempt.count += 1;
+      attempt.count += 1; attempt.seen = Date.now();
       if (attempt.count >= 8) { attempt.count = 0; attempt.until = Date.now() + 15 * 60000; }
       authAttempts.set(key, attempt);
       return json(res, 401, { error: 'E-mail ou senha incorretos.' });
     }
     authAttempts.delete(key);
-    json(res, 200, { user: { id: user.id, name: user.name, admin: isAdmin(user) } }, { 'Set-Cookie': sessionCookie(user) });
+    json(res, 200, { user: { id: user.id, name: user.name, admin: isAdmin(user) } }, { 'Set-Cookie': sessionCookie(user), 'X-Include-Token': req.headers['x-jeffgyn-client'] === 'app' ? '1' : '0' });
   },
 
   'POST /api/register/options': async (req, res) => {
+    if (rateLimited('register:' + clientIp(req), 10, 3600000)) return json(res, 429, { error: 'too many attempts — try again later' });
     const body = await readBody(req);
     const name = String(body.name || '').trim().slice(0, 40);
     if (!name) return json(res, 400, { error: 'name required' });
@@ -371,7 +411,7 @@ const routes = {
         expectedRPID: RP_ID,
         requireUserVerification: false
       });
-    } catch (e) { return json(res, 400, { error: 'verification failed: ' + e.message }); }
+    } catch (e) { console.error('webauthn verification failed', e.message); return json(res, 400, { error: 'verification failed' }); }
     if (!verification.verified) return json(res, 400, { error: 'not verified' });
     const { credential } = verification.registrationInfo;
     if (db.creds.find(x => x.id === credential.id)) return json(res, 409, { error: 'credential already registered' });
@@ -382,6 +422,7 @@ const routes = {
       if (!invite) return json(res, 403, { error: 'invite code is no longer valid — ask for a new one' });
     }
     const user = { id: c.uid, name: c.name, created: new Date().toISOString() };
+    if (!db.users.some(isAdmin)) user.admin = true;   // first account administers, passkey or e-mail
     if (invite) { user.invitedBy = invite.code; invite.usedBy = user.id; invite.usedAt = user.created; }
     db.users.push(user);
     db.creds.push({
@@ -391,10 +432,11 @@ const routes = {
       transports: body.credential?.response?.transports || []
     });
     saveDb();
-    json(res, 200, { user: { id: user.id, name: user.name, admin: isAdmin(user) } }, { 'Set-Cookie': sessionCookie(user) });
+    json(res, 200, { user: { id: user.id, name: user.name, admin: isAdmin(user) } }, { 'Set-Cookie': sessionCookie(user), 'X-Include-Token': req.headers['x-jeffgyn-client'] === 'app' ? '1' : '0' });
   },
 
   'POST /api/login/options': async (req, res) => {
+    if (rateLimited('passkey-login:' + clientIp(req), 30, 3600000)) return json(res, 429, { error: 'too many attempts — try again later' });
     const options = await generateAuthenticationOptions({
       rpID: RP_ID, userVerification: 'preferred', allowCredentials: []
     });
@@ -423,14 +465,14 @@ const routes = {
           transports: cred.transports
         }
       });
-    } catch (e) { return json(res, 400, { error: 'verification failed: ' + e.message }); }
+    } catch (e) { console.error('webauthn verification failed', e.message); return json(res, 400, { error: 'verification failed' }); }
     if (!verification.verified) return json(res, 400, { error: 'not verified' });
     cred.counter = verification.authenticationInfo.newCounter;
     saveDb();
     const user = db.users.find(u => u.id === cred.userId);
     if (!user) return json(res, 500, { error: 'user missing' });
     if (user.disabled) return json(res, 403, { error: 'this account has been disabled' });
-    json(res, 200, { user: { id: user.id, name: user.name, admin: isAdmin(user) } }, { 'Set-Cookie': sessionCookie(user) });
+    json(res, 200, { user: { id: user.id, name: user.name, admin: isAdmin(user) } }, { 'Set-Cookie': sessionCookie(user), 'X-Include-Token': req.headers['x-jeffgyn-client'] === 'app' ? '1' : '0' });
   },
 
   'POST /api/logout': async (req, res) => json(res, 200, { ok: true }, { 'Set-Cookie': clearCookie }),
@@ -487,6 +529,7 @@ const routes = {
     const provider = db.settings.activeAIProvider || 'openai';
     const key = decryptSetting(db.settings.aiKeys[provider]) || (provider === 'openai' ? (decryptSetting(db.settings.openaiApiKey) || process.env.OPENAI_API_KEY) : '');
     if (!key) return json(res, 503, { error: 'O administrador precisa cadastrar e ativar uma chave de API em Administração.' });
+    if (rateLimited('ai:' + user.id, 10, 3600000)) return json(res, 429, { error: 'Limite de gerações por hora atingido. Tente novamente mais tarde.' });
     const body = await readBody(req);
     const instructions = String(body.instructions || '').trim().slice(0, 5000);
     const days = Array.isArray(body.days) ? body.days.map(x => String(x).slice(0, 20)).slice(0, 7) : [];
@@ -516,20 +559,20 @@ const routes = {
     const model = db.settings.aiModels?.[provider] || ({ openai: 'gpt-4o-mini', gemini: 'gemini-2.0-flash', anthropic: 'claude-3-5-haiku-latest', openrouter: 'openai/gpt-4o-mini' }[provider]);
     let response, output = '';
     if (provider === 'gemini') {
-      response = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(key), {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json', temperature: 0.4 } })
+      response = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+        signal: AbortSignal.timeout(60000), body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json', temperature: 0.4 } })
       });
     } else if (provider === 'anthropic') {
       response = await fetch('https://api.anthropic.com/v1/messages', {
         method: 'POST', headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-        body: JSON.stringify({ model, max_tokens: 3000, temperature: 0.4, messages: [{ role: 'user', content: prompt }] })
+        signal: AbortSignal.timeout(60000), body: JSON.stringify({ model, max_tokens: 3000, temperature: 0.4, messages: [{ role: 'user', content: prompt }] })
       });
     } else {
       const endpoint = provider === 'openrouter' ? 'https://openrouter.ai/api/v1/chat/completions' : 'https://api.openai.com/v1/chat/completions';
       response = await fetch(endpoint, {
         method: 'POST', headers: { 'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], temperature: 0.4, response_format: { type: 'json_object' } })
+        signal: AbortSignal.timeout(60000), body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], temperature: 0.4, response_format: { type: 'json_object' } })
       });
     }
     const data = await response.json().catch(() => ({}));
@@ -567,7 +610,10 @@ const routes = {
     const user = readSession(req);
     if (!user) return json(res, 401, { error: 'not signed in' });
     const body = await readBody(req);
-    if (!body.state || typeof body.state !== 'object') return json(res, 400, { error: 'state required' });
+    if (!body.state || typeof body.state !== 'object' || Array.isArray(body.state)) return json(res, 400, { error: 'state required' });
+    const existing = readState(user.id);
+    if (existing && (+existing._ts || 0) > (+body.state._ts || 0) && !body.force)
+      return json(res, 409, { error: 'stale state — pull before pushing', ts: existing._ts || null });
     delete body.state.active;              // in-progress workouts stay device-local
     atomicWrite(stateFile(user.id), JSON.stringify(body.state));
     json(res, 200, { ok: true, ts: body.state._ts || null });
@@ -581,6 +627,9 @@ const routes = {
     const body = await readBody(req);
     const sub = body.subscription;
     if (!sub?.endpoint || !sub?.keys?.p256dh || !sub?.keys?.auth) return json(res, 400, { error: 'invalid subscription' });
+    let ep; try { ep = new URL(sub.endpoint); } catch { return json(res, 400, { error: 'invalid subscription' }); }
+    if (ep.protocol !== 'https:' || /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|\[?::1)/i.test(ep.hostname))
+      return json(res, 400, { error: 'invalid subscription' });
     db.subs = db.subs.filter(s => s.endpoint !== sub.endpoint);
     db.subs.push({ userId: user.id, endpoint: sub.endpoint, keys: sub.keys, created: new Date().toISOString() });
     saveDb();
@@ -627,7 +676,7 @@ const routes = {
     const body = await readBody(req);
     if (body.active) {
       presence.set(user.id, {
-        name: String(body.name || '').slice(0, 60),
+        name: user.name,
         exIdx: +body.exIdx || 0, exTotal: +body.exTotal || 0,
         setsDone: +body.setsDone || 0, setsTotal: +body.setsTotal || 0,
         startedAt: +body.startedAt || Date.now(),
@@ -723,10 +772,25 @@ const routes = {
   }
 };
 
-http.createServer(async (req, res) => { for (const [k, v] of Object.entries(corsHeaders(req))) res.setHeader(k, v); if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'no-referrer',
+  ...(SECURE ? { 'Strict-Transport-Security': 'max-age=31536000; includeSubDomains' } : {})
+};
+http.createServer(async (req, res) => { for (const [k, v] of Object.entries({ ...SECURITY_HEADERS, ...corsHeaders(req) })) res.setHeader(k, v); if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
   const url = new URL(req.url, 'http://x');
   const key = req.method + ' ' + url.pathname;
   const handler = routes[key];
+  // CSRF guard: state-changing API calls must be JSON (a cross-site form/fetch
+  // "simple request" cannot set that content type without a CORS preflight,
+  // which only allow-listed origins pass) and, when an Origin is sent, it must
+  // be this site or an allow-listed app origin.
+  if (handler && req.method !== 'GET' && req.method !== 'HEAD') {
+    const origin = req.headers.origin || '';
+    if (origin && !CORS_ORIGINS.has(origin)) return json(res, 403, { error: 'forbidden origin' });
+    if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) return json(res, 415, { error: 'content-type must be application/json' });
+  }
   if (!handler) {
     // Serve the built React app from this same Render service. This keeps /api and
     // the frontend on one origin and avoids relying on Docker Compose service DNS.
@@ -739,7 +803,8 @@ http.createServer(async (req, res) => { for (const [k, v] of Object.entries(cors
       try {
         if (!fs.existsSync(file) || !fs.statSync(file).isFile()) file = path.join(publicDir, 'index.html');
         const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff': 'font/woff', '.woff2': 'font/woff2', '.json': 'application/json' };
-        res.writeHead(200, { 'Content-Type': types[path.extname(file).toLowerCase()] || 'application/octet-stream', 'Cache-Control': file.endsWith('index.html') ? 'no-cache' : 'public, max-age=31536000, immutable' });
+        const noCache = /(index\.html|sw\.js|manifest\.json)$/.test(file);
+        res.writeHead(200, { 'Content-Type': types[path.extname(file).toLowerCase()] || 'application/octet-stream', 'Cache-Control': noCache ? 'no-cache' : 'public, max-age=31536000, immutable', ...(file.endsWith('.html') ? { 'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; media-src 'self' https:; connect-src 'self' https:; font-src 'self' data:; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'" } : {}) });
         if (req.method === 'HEAD') return res.end();
         return fs.createReadStream(file).pipe(res);
       } catch (e) {
@@ -752,6 +817,6 @@ http.createServer(async (req, res) => { for (const [k, v] of Object.entries(cors
   try { await handler(req, res); }
   catch (e) {
     console.error(key, e);
-    if (!res.headersSent) json(res, 500, { error: 'server error' });
+    if (!res.headersSent && !res.destroyed && !res.writableEnded) { try { json(res, 500, { error: 'server error' }); } catch {} }
   }
 }).listen(PORT, () => console.log(`gym-api on :${PORT} (rpID=${RP_ID}, origin=${ORIGIN})`));
