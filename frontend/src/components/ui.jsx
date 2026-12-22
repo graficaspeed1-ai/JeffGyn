@@ -13,7 +13,7 @@
 //   · :active gives a scale/tint response so touch feels acknowledged
 //   · focus-visible draws a ring; pointer interaction never does
 
-import { useRef, useState, useEffect, useCallback, forwardRef } from 'react'
+import { useRef, useState, useEffect, useCallback, forwardRef, useId } from 'react'
 import Icon from './Icon.jsx'
 
 /* ============================ text ============================ */
@@ -58,6 +58,39 @@ export const TextField = forwardRef(function TextField({ className = '', ...rest
 
 export function TextArea({ className = '', ...rest }) {
   return <textarea className={'field area ' + className} {...rest} />
+}
+
+// Password/secret input with a show/hide eye toggle. Starts hidden; the toggle
+// is a real button (keyboard reachable, aria-pressed + aria-controls) with a
+// 44px hit target, and mousedown is prevented so tapping it doesn't blur the
+// field or dismiss the on-screen keyboard.
+export function PasswordField({ className = '', showLabel = 'Mostrar senha', hideLabel = 'Ocultar senha', style, ...rest }) {
+  const [show, setShow] = useState(false)
+  const id = useId()
+  const label = show ? hideLabel : showLabel
+  return (
+    <div style={{ position: 'relative' }}>
+      <input
+        id={id}
+        className={'input ' + className}
+        style={{ paddingRight: 52, ...style }}
+        type={show ? 'text' : 'password'}
+        {...rest}
+      />
+      <button
+        type="button"
+        aria-label={label}
+        aria-pressed={show}
+        aria-controls={id}
+        title={label}
+        onMouseDown={e => e.preventDefault()}
+        onClick={() => setShow(v => !v)}
+        style={{ position: 'absolute', right: 2, top: '50%', transform: 'translateY(-50%)', width: 44, height: 44, display: 'flex', alignItems: 'center', justifyContent: 'center', border: 0, background: 'transparent', color: 'var(--muted)', padding: 0, cursor: 'pointer', fontSize: 20 }}
+      >
+        <Icon name={show ? 'eye-off' : 'eye'} />
+      </button>
+    </div>
+  )
 }
 
 export function SearchField({ value, onChange, onClear, ...rest }) {
