@@ -25,6 +25,7 @@ const dur = ms => { const m = Math.max(0, Math.floor(ms / 60000)); return m < 60
 
 function UserDetail({ id, onChanged, close }) {
   const [d, setD] = useState(null)
+  const nav = useNavigate()
   const toast = useUI(s => s.toast)
   useEffect(() => { api('/api/admin/user?id=' + encodeURIComponent(id)).then(setD).catch(e => toast(e.message)) }, [id])
   if (!d) return <div className="muted small">Loading…</div>
@@ -48,6 +49,9 @@ function UserDetail({ id, onChanged, close }) {
       <div className="tile"><div className="l">Routines</div><div className="v" style={{ fontSize: '1.1rem' }}>{d.routines.length}</div></div>
       <div className="tile"><div className="l">Last sync</div><div className="v" style={{ fontSize: '.95rem' }}>{rel(d.lastSync)}</div></div>
     </div>
+    <button className="btn primary" style={{ margin: '12px 0 4px' }}
+      onClick={() => { close(); nav('/admin/aluno/' + encodeURIComponent(u.id)) }}>
+      Administrar treino deste aluno</button>
     {!u.admin && <button className={'btn ' + (u.disabled ? 'primary' : 'danger')} style={{ margin: '12px 0 4px' }}
       onClick={() => u.disabled ? setDisabled(false)
         : confirmSheet({ title: 'Disable ' + u.name + '?', message: 'They are signed out everywhere and can no longer sync or log in until re-enabled.', confirmText: 'Disable', danger: true, onConfirm: () => setDisabled(true) })}>
@@ -177,6 +181,7 @@ export default function Admin() {
   const [users, setUsers] = useState(null)
   const [invites, setInvites] = useState(null)
   const [inviteOnly, setInviteOnly] = useState(false)
+  const [search, setSearch] = useState('')
 
   const loadUsers = () => api('/api/admin/users').then(d => { setUsers(d.users); setInviteOnly(d.invite_only) }).catch(e => toast(e.message || 'Failed to load'))
   const loadInvites = () => api('/api/admin/invites').then(d => setInvites(d.invites)).catch(() => {})
@@ -217,14 +222,21 @@ export default function Admin() {
 
     <InvitesCard invites={invites} reload={loadInvites} />
 
-    <h4 className="sec">Users</h4>
+    <h4 className="sec">Alunos — administrar treinos</h4>
+    <div className="small muted" style={{ marginBottom: 8 }}>Toque num aluno para abrir e editar as fichas e o plano semanal dele.</div>
+    <input className="input" placeholder="Buscar aluno por nome ou e-mail…" value={search}
+      onChange={e => setSearch(e.target.value)} style={{ marginBottom: 10 }} />
     <div className="list">
-      {(users || []).map(u => <div key={u.id} className="item" onClick={() => openUser(u.id)} style={u.disabled ? { opacity: .55 } : null}>
+      {(users || [])
+        .filter(u => !search.trim() || (u.name + ' ' + (u.email || '')).toLowerCase().includes(search.trim().toLowerCase()))
+        .map(u => <div key={u.id} className="item" onClick={() => openUser(u.id)} style={u.disabled ? { opacity: .55 } : null}>
         <div className="grow"><div className="tt">{u.live && <Icon name="dot" style={{ fontSize: 9, color: 'var(--green)', display: 'inline-block', marginRight: 5 }} />}{u.name} {u.admin && <span className="tag acc" style={{ marginLeft: 4 }}>admin</span>}{u.disabled && <span className="tag" style={{ marginLeft: 4, color: 'var(--red)' }}>off</span>}</div>
-          <div className="ss">{u.live ? 'training now · ' + u.live.name : u.workouts + ' workouts' + (u.lastWorkout ? ' · last ' + fmtDate(u.lastWorkout) : '') + ' · synced ' + rel(u.lastSync)}</div></div>
+          <div className="ss">{(u.email ? u.email + ' · ' : '') + (u.routines || 0) + ' ficha(s) · ' + (u.live ? 'training now · ' + u.live.name : u.workouts + ' workouts' + (u.lastWorkout ? ' · last ' + fmtDate(u.lastWorkout) : '') + ' · synced ' + rel(u.lastSync))}</div></div>
         {u.hasPush && <Icon name="bell" title="push enabled" style={{ fontSize: 15, color: 'var(--label-3)' }} />}<Icon name="chevronRight" className="chev" />
       </div>)}
-      {users && !users.length && <div className="empty">No users yet.</div>}
+      {users && !users.length && <div className="empty">Nenhum aluno ainda.</div>}
+      {users && users.length > 0 && search.trim() && !(users || []).some(u => (u.name + ' ' + (u.email || '')).toLowerCase().includes(search.trim().toLowerCase())) &&
+        <div className="empty">Nenhum aluno encontrado.</div>}
     </div>
   </div>
 }

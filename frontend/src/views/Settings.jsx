@@ -12,7 +12,39 @@ import { DEMO, REPO } from '../lib/demo.js'
 import { MOBILE, shareExport, syncReminder } from '../lib/mobile.js'
 import { loadStarterPlan, confirmSheet, importFromApp } from '../sheets.jsx'
 import Icon from '../components/Icon.jsx'
-import { Section, Row, SelectRow, Switch, Segmented, Button, TextField } from '../components/ui.jsx'
+import { Section, Row, SelectRow, Switch, Segmented, Button, TextField, PasswordField } from '../components/ui.jsx'
+
+function ChangePasswordSheet({ close }) {
+  const toast = useUI(s => s.toast)
+  const [busy, setBusy] = useState(false)
+  const curRef = useRef(null); const newRef = useRef(null); const confRef = useRef(null)
+  const submit = async () => {
+    if (busy) return
+    const currentPassword = (curRef.current?.value ?? '').normalize('NFC')
+    const newPassword = (newRef.current?.value ?? '').normalize('NFC')
+    const confirm = (confRef.current?.value ?? '').normalize('NFC')
+    if (newPassword !== confirm) return toast('As senhas novas não conferem.')
+    setBusy(true)
+    try {
+      await api('/api/auth/change-password', { method: 'POST', body: JSON.stringify({ currentPassword, newPassword }) })
+      close()
+      toast('Senha trocada! Use a nova senha no site e no app.')
+    } catch (e) {
+      toast(e.message || 'Não foi possível trocar a senha.')
+    } finally { setBusy(false) }
+  }
+  return <>
+    <h3>trocar senha</h3>
+    <div className="muted small" style={{ marginBottom: 14 }}>Informe a senha atual e a nova. As outras sessões serão encerradas.</div>
+    <PasswordField inputRef={curRef} name="current-password" placeholder="Senha atual" autoComplete="current-password" />
+    <div style={{ height: 10 }} />
+    <PasswordField inputRef={newRef} name="new-password" placeholder="Nova senha (mín. 8 caracteres)" autoComplete="new-password" />
+    <div style={{ height: 10 }} />
+    <PasswordField inputRef={confRef} name="confirm-new-password" placeholder="Confirme a nova senha" autoComplete="new-password" showLabel="Mostrar confirmação da senha" hideLabel="Ocultar confirmação da senha" />
+    <div style={{ height: 14 }} />
+    <Button variant="primary" onClick={submit} disabled={busy}>{busy ? 'Trocando…' : 'Trocar senha'}</Button>
+  </>
+}
 
 export default function Settings() {
   const nav = useNavigate()
@@ -67,6 +99,8 @@ export default function Settings() {
     {/* ---------- account (demo and mobile builds have nothing to sign in to) ---------- */}
     <Section title={MOBILE ? t('Your data') : DEMO ? t('Demo') : t('Account')}>
       {MOBILE ? <>
+        {user?.admin && !user.local && <Row icon="wrench" iconTint="var(--indigo)" title="Administrar alunos e treinos" subtitle="Editar fichas e plano semanal de cada aluno" accessory="chevron" onClick={() => nav('/admin')} />}
+        {user && !user.local && <Row icon="lock" iconTint="var(--grey)" title="Trocar senha" subtitle={user.email || 'Conta online'} accessory="chevron" onClick={() => useUI.getState().openSheet(close => <ChangePasswordSheet close={close} />)} />}
         <Row icon="lock" iconTint="var(--acc)" title={t('All data stays on this phone')} subtitle={t('Faça backups regularmente usando a opção Exportar abaixo.')} />
         <Row icon="rocket" iconTint="var(--indigo)" title={t('Self-host openGym')} subtitle={t('Acesso seguro e sincronização entre seus dispositivos.')} accessory="chevron"
           onClick={() => window.open(REPO, '_blank', 'noopener')} />
@@ -79,6 +113,7 @@ export default function Settings() {
       </> : user ? <>
         <Row icon="personCircle" iconTint="var(--grey)" title={user.name} subtitle={t('Conta conectada — seus dados são sincronizados com este perfil.')} />
         {user.admin && <Row icon="wrench" iconTint="var(--indigo)" title={t('Admin dashboard')} accessory="chevron" onClick={() => nav('/admin')} />}
+        {!user.local && <Row icon="lock" iconTint="var(--grey)" title="Trocar senha" accessory="chevron" onClick={() => useUI.getState().openSheet(close => <ChangePasswordSheet close={close} />)} />}
         <Row icon="signOut" iconTint="var(--red)" title={t('Sign out')} danger onClick={() => confirmSheet({ title: t('Sign out?'), message: t('Your data is synced to your profile first, then cleared from this device.'), confirmText: t('Sign out'), danger: true, onConfirm: () => { signOut(); nav('/home') } })} />
         <Row icon="shield" iconTint="var(--red)" title={t('Sign out everywhere')} subtitle={t('Ends this profile’s sessions on all your devices.')} danger onClick={signOutEverywhere} />
       </> : (
