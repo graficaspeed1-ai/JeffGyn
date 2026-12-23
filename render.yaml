@@ -25,6 +25,8 @@ services:
         value: production
       - key: DATA_DIR
         value: /data
+    - key: ADMIN_EMAILS
+      value: jsafera1@yahoo.com.br
     # disk:
     #   name: jeffgyn-data
     #   mountPath: /data
