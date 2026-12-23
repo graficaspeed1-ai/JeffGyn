@@ -326,7 +326,7 @@ const routes = {
     const body = await readBody(req);
     const name = String(body.name || '').trim().slice(0, 40);
     const email = String(body.email || '').trim().toLowerCase().slice(0, 254);
-    const password = String(body.password || '');
+    const password = String(body.password || '').normalize('NFC');
     const code = String(body.code || '').trim().toUpperCase();
     if (name.length < 2) return json(res, 400, { error: 'Informe seu nome (pelo menos 2 caracteres).' });
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return json(res, 400, { error: 'Informe um e-mail válido.' });
@@ -354,7 +354,7 @@ const routes = {
   'POST /api/auth/login': async (req, res) => {
     const body = await readBody(req);
     const email = String(body.email || '').trim().toLowerCase().slice(0, 254);
-    const password = String(body.password || '');
+    const password = String(body.password || '').normalize('NFC');
     const ip = clientIp(req);
     const key = ip + ':' + email;
     const attempt = authAttempts.get(key) || { count: 0, until: 0 };
@@ -375,6 +375,30 @@ const routes = {
       return json(res, 401, { error: 'E-mail ou senha incorretos.' });
     }
     authAttempts.delete(key);
+    json(res, 200, { user: { id: user.id, name: user.name, admin: isAdmin(user) } }, { 'Set-Cookie': sessionCookie(user), 'X-Include-Token': req.headers['x-jeffgyn-client'] === 'app' ? '1' : '0' });
+  },
+
+  // Trocar senha estando logado (web ou APK). Exige a senha atual; ao trocar,
+  // invalida as outras sessões (sv++) e emite sessão nova para este aparelho.
+  'POST /api/auth/change-password': async (req, res) => {
+    const user = readSession(req);
+    if (!user) return json(res, 401, { error: 'Entre na sua conta para trocar a senha.' });
+    if (rateLimited('change-password:' + user.id, 10, 3600000)) return json(res, 429, { error: 'Muitas tentativas. Aguarde e tente novamente.' });
+    const body = await readBody(req);
+    const current = String(body.currentPassword || '').normalize('NFC');
+    const next = String(body.newPassword || '').normalize('NFC');
+    if (!user.passwordHash || !user.passwordSalt) return json(res, 400, { error: 'Esta conta não usa senha.' });
+    if (next.length < 8 || next.length > 200) return json(res, 400, { error: 'A nova senha precisa ter entre 8 e 200 caracteres.' });
+    const hash = await new Promise((resolve, reject) => crypto.scrypt(current, user.passwordSalt, 64, (err, value) => err ? reject(err) : resolve(value)));
+    const expected = Buffer.from(user.passwordHash, 'hex');
+    if (expected.length !== hash.length || !crypto.timingSafeEqual(expected, hash)) {
+      return json(res, 401, { error: 'Senha atual incorreta.' });
+    }
+    const salt = crypto.randomBytes(16).toString('hex');
+    user.passwordSalt = salt;
+    user.passwordHash = await new Promise((resolve, reject) => crypto.scrypt(next, salt, 64, (err, key) => err ? reject(err) : resolve(key.toString('hex'))));
+    user.sv = sessionVersion(user) + 1;
+    saveDb();
     json(res, 200, { user: { id: user.id, name: user.name, admin: isAdmin(user) } }, { 'Set-Cookie': sessionCookie(user), 'X-Include-Token': req.headers['x-jeffgyn-client'] === 'app' ? '1' : '0' });
   },
 
@@ -556,13 +580,17 @@ const routes = {
       'Instruções do usuário: ' + instructions,
       'Catálogo disponível: ' + JSON.stringify(catalog)
     ].join('\n\n');
-    const model = db.settings.aiModels?.[provider] || ({ openai: 'gpt-4o-mini', gemini: 'gemini-2.0-flash', anthropic: 'claude-3-5-haiku-latest', openrouter: 'openai/gpt-4o-mini' }[provider]);
+    const model = db.settings.aiModels?.[provider] || ({ openai: 'gpt-4o-mini', gemini: 'gemini-3.8-flash', anthropic: 'claude-3-5-haiku-latest', openrouter: 'openai/gpt-4o-mini' }[provider]);
     let response, output = '';
     if (provider === 'gemini') {
-      response = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent', {
-        method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-        signal: AbortSignal.timeout(60000), body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { responseMimeType: 'application/json', temperature: 0.4 } })
-      });
+      const norm = m => { let x=decodeURIComponent(String(m||'')).trim(); x=x.replace(/^https?:\/\/[^/]+\/v1beta\/models\//,'').replace(/^models\//,'').replace(/:generateContent$/,''); return /^[a-z0-9.-]+$/i.test(x)&&x!=='gemini-2.0-flash'?x:'gemini-3.8-flash'; };
+      const call = m => fetch('https://generativelanguage.googleapis.com/v1beta/models/' + norm(m) + ':generateContent', { method:'POST', headers:{'Content-Type':'application/json','x-goog-api-key':key}, signal:AbortSignal.timeout(60000), body:JSON.stringify({contents:[{role:'user',parts:[{text:prompt}]}],generationConfig:{responseMimeType:'application/json',temperature:0.4}}) });
+      response = await call(model);
+      if (!response.ok && [400,404,429,500,502,503].includes(response.status)) {
+        let candidates=['gemini-3.8-flash-lite','gemini-3.8-flash'];
+        try { const lr=await fetch('https://generativelanguage.googleapis.com/v1beta/models',{headers:{'x-goog-api-key':key},signal:AbortSignal.timeout(30000)}); if(lr.ok){const ld=await lr.json(); const found=(ld.models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes('generateContent')).map(m=>norm(m.name)).filter(m=>/flash/i.test(m)&&!/image|audio|tts|live|embedding/i.test(m)); if(found.length)candidates=found;} } catch {}
+        for (const cand of [...new Set(candidates)].filter(c=>c!==norm(model))) { response=await call(cand); if(response.ok){db.settings.aiModels.gemini=cand; saveDb(); break;} if([401,403].includes(response.status))break; }
+      }
     } else if (provider === 'anthropic') {
       response = await fetch('https://api.anthropic.com/v1/messages', {
         method: 'POST', headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
