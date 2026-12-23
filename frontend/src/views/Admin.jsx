@@ -92,7 +92,7 @@ function InvitesCard({ invites, reload }) {
 function AIKeyCard() {
   const providers = [
     { id: 'openai', name: 'OpenAI', model: 'gpt-4o-mini', hint: 'Chave da OpenAI' },
-    { id: 'gemini', name: 'Google Gemini', model: 'gemini-2.0-flash', hint: 'Chave do Google AI Studio' },
+    { id: 'gemini', name: 'Google Gemini', model: 'gemini-3.8-flash', hint: 'Chave do Google AI Studio' },
     { id: 'anthropic', name: 'Anthropic Claude', model: 'claude-3-5-haiku-latest', hint: 'Chave da Anthropic' },
     { id: 'openrouter', name: 'OpenRouter', model: 'openai/gpt-4o-mini', hint: 'Chave do OpenRouter' },
   ]
