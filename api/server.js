@@ -84,6 +84,75 @@ function readState(uid) {
   try { return JSON.parse(fs.readFileSync(stateFile(uid), 'utf8')); } catch { return null; }
 }
 
+/* ---------- admin plan editing (routines + weekly schedule of any student) ---------- */
+// Whitelist + clamp everything an admin sends for a student's plan, so a malformed
+// payload can never corrupt the student's synced state. Only routines/week/dayPlan
+// are editable this way; workouts, bodyweight, profile etc. are preserved as-is.
+const clampNum = (v, lo, hi, fallback) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : fallback;
+};
+const cleanStr = (v, max) => String(v ?? '').trim().slice(0, max);
+function sanitizePlanEntry(e) {
+  if (!e || typeof e !== 'object' || Array.isArray(e)) return null;
+  const id = cleanStr(e.id, 100);
+  if (!id) return null;
+  const out = { id, sets: Math.round(clampNum(e.sets, 1, 20, 3)) };
+  if (e.mode === 'time' || e.mode === 'reps') out.mode = e.mode;
+  if (e.reps !== undefined) out.reps = Math.round(clampNum(e.reps, 1, 200, 10));
+  if (e.repsMin !== undefined) out.repsMin = Math.round(clampNum(e.repsMin, 1, 200, out.reps || 10));
+  if (e.repsMax !== undefined) out.repsMax = Math.round(clampNum(e.repsMax, 1, 200, out.reps || 10));
+  if (e.weight !== undefined) out.weight = clampNum(e.weight, 0, 1000, 0);
+  if (e.rest !== undefined) out.rest = Math.round(clampNum(e.rest, 0, 3600, 90));
+  if (e.sec !== undefined) out.sec = Math.round(clampNum(e.sec, 1, 7200, 45));
+  if (e.min !== undefined) out.min = clampNum(e.min, 1, 600, 20);
+  if (e.speed !== undefined) out.speed = clampNum(e.speed, 0, 60, 8);
+  if (e.inc !== undefined) out.inc = clampNum(e.inc, 0, 100, 0);
+  if (e.bodyweight === true) out.bodyweight = true;
+  if (e.side === true) out.side = true;
+  const sg = cleanStr(e.sg, 64); if (sg) out.sg = sg;
+  const prog = cleanStr(e.prog, 32); if (prog) out.prog = prog;
+  return out;
+}
+function sanitizePlan(plan) {
+  if (!plan || typeof plan !== 'object' || Array.isArray(plan)) return null;
+  if (!Array.isArray(plan.routines)) return null;
+  const seen = new Set();
+  const routines = [];
+  for (const r of plan.routines.slice(0, 50)) {
+    if (!r || typeof r !== 'object' || Array.isArray(r)) continue;
+    const id = cleanStr(r.id, 64);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const routine = {
+      id,
+      name: cleanStr(r.name, 60) || 'Treino',
+      emoji: cleanStr(r.emoji, 32) || 'dumbbell',
+      ex: (Array.isArray(r.ex) ? r.ex : []).slice(0, 60).map(sanitizePlanEntry).filter(Boolean)
+    };
+    const prog = cleanStr(r.prog, 32); if (prog) routine.prog = prog;
+    const notes = cleanStr(r.notes, 1000); if (notes) routine.notes = notes;
+    routines.push(routine);
+  }
+  const ids = new Set(routines.map(r => r.id));
+  const week = {};
+  if (plan.week && typeof plan.week === 'object' && !Array.isArray(plan.week)) {
+    for (let d = 0; d <= 6; d++) {
+      const v = cleanStr(plan.week[d] ?? plan.week[String(d)], 64);
+      if (v && ids.has(v)) week[d] = v;
+    }
+  }
+  // Custom exercises the admin copied in along with a routine (e.g. from their own
+  // plan) — merged into the student's customEx by id, never replacing it.
+  const customExAdd = (Array.isArray(plan.customExAdd) ? plan.customExAdd : []).slice(0, 50)
+    .filter(x => x && typeof x === 'object' && !Array.isArray(x) && cleanStr(x.id, 100) && cleanStr(x.n, 80))
+    .map(x => ({
+      id: cleanStr(x.id, 100), n: cleanStr(x.n, 80), bp: cleanStr(x.bp, 40) || 'custom',
+      desc: cleanStr(x.desc, 1000), tg: cleanStr(x.tg, 40), eq: cleanStr(x.eq, 40) || 'custom', custom: true
+    }));
+  return { routines, week, customExAdd };
+}
+
 /* ---------- push notifications (Web Push / VAPID) ---------- */
 const vapidFile = path.join(DATA, 'vapid.json');
 let vapid;
@@ -723,9 +792,10 @@ const routes = {
       const workouts = S.workouts || [];
       const last = workouts[workouts.length - 1];
       return {
-        id: u.id, name: u.name, created: u.created || null,
+        id: u.id, name: u.name, email: u.email || null, created: u.created || null,
         disabled: !!u.disabled, admin: isAdmin(u), invitedBy: u.invitedBy || null,
         workouts: workouts.length,
+        routines: (S.routines || []).length,
         lastWorkout: last ? last.d : null,
         lastSync: S._ts || null,
         hasPush: db.subs.some(s => s.userId === u.id),
@@ -750,6 +820,64 @@ const routes = {
       bodyweight: S.bodyweight || [],
       workouts: (S.workouts || []).slice().reverse()   // newest first for display
     });
+  },
+
+  // Full editable plan of one student (routines + weekly schedule), admin only.
+  'GET /api/admin/user/plan': async (req, res) => {
+    if (!requireAdmin(req, res)) return;
+    const id = new URL(req.url, 'http://x').searchParams.get('id');
+    const u = db.users.find(x => x.id === id);
+    if (!u) return json(res, 404, { error: 'Aluno não encontrado.' });
+    const S = readState(u.id) || {};
+    json(res, 200, {
+      user: { id: u.id, name: u.name, email: u.email || null, disabled: !!u.disabled, admin: isAdmin(u) },
+      plan: {
+        routines: Array.isArray(S.routines) ? S.routines : [],
+        week: (S.week && typeof S.week === 'object' && !Array.isArray(S.week)) ? S.week : {},
+        customEx: Array.isArray(S.customEx) ? S.customEx : []
+      },
+      unit: S.unit || 'kg',
+      profile: (S.profile && typeof S.profile === 'object') ? S.profile : {},
+      lastSync: S._ts || null
+    });
+  },
+
+  // Save an admin-edited plan into the student's synced state. Everything else in
+  // the state (workouts, bodyweight, settings) is preserved; _ts is bumped past
+  // the student's last sync so their app pulls the new plan on next open/sync —
+  // and a stale push from their device gets a 409 and pulls instead of overwriting.
+  // baseTs (the _ts the admin loaded) guards against editing over a newer sync.
+  'PUT /api/admin/user/plan': async (req, res) => {
+    const admin = requireAdmin(req, res);
+    if (!admin) return;
+    const body = await readBody(req);
+    const u = db.users.find(x => x.id === body.id);
+    if (!u) return json(res, 404, { error: 'Aluno não encontrado.' });
+    const plan = sanitizePlan(body.plan);
+    if (!plan) return json(res, 400, { error: 'Plano inválido.' });
+    const S = readState(u.id) || {};
+    if (body.baseTs !== undefined && body.baseTs !== null && (+body.baseTs || 0) !== (+S._ts || 0))
+      return json(res, 409, { error: 'O aluno sincronizou dados novos depois que você abriu o plano. Recarregue antes de salvar.', ts: S._ts || null });
+    const ids = new Set(plan.routines.map(r => r.id));
+    S.routines = plan.routines;
+    S.week = plan.week;
+    // Drop day overrides pointing at routines the admin deleted (keep 'rest').
+    if (S.dayPlan && typeof S.dayPlan === 'object' && !Array.isArray(S.dayPlan)) {
+      for (const k of Object.keys(S.dayPlan)) {
+        if (S.dayPlan[k] !== 'rest' && !ids.has(S.dayPlan[k])) delete S.dayPlan[k];
+      }
+    } else S.dayPlan = {};
+    if (plan.customExAdd.length) {
+      const have = new Set((Array.isArray(S.customEx) ? S.customEx : []).map(x => x.id));
+      S.customEx = [...(Array.isArray(S.customEx) ? S.customEx : []),
+        ...plan.customExAdd.filter(x => !have.has(x.id))];
+    }
+    delete S.active;              // in-progress workouts stay device-local
+    S._ts = Math.max(Date.now(), (+S._ts || 0) + 1);
+    S._adminEditedAt = S._ts;
+    S._adminEditedBy = admin.id;
+    atomicWrite(stateFile(u.id), JSON.stringify(S));
+    json(res, 200, { ok: true, ts: S._ts, routines: S.routines.length });
   },
 
   'POST /api/admin/user/disable': async (req, res) => {
