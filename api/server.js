@@ -21,6 +21,7 @@ const RP_NAME = process.env.RP_NAME || 'Meu JeffGyn';
 // Admin dashboard (issue): admins are matched by uid; INVITE_ONLY gates new signups behind a
 // code the admin generates. Both default off so a fresh self-hosted instance stays open.
 const ADMIN_UIDS = (process.env.ADMIN_UIDS || '').split(',').map(s => s.trim()).filter(Boolean);
+const ADMIN_EMAILS = (process.env.ADMIN_EMAILS || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
 const INVITE_ONLY = /^(1|true|yes|on)$/i.test(process.env.INVITE_ONLY || '');
 // 90 days keeps someone who trains a few times a week permanently signed in without a stolen
 // cookie staying good for a year. Overridable because a family instance and one on the open
@@ -54,7 +55,7 @@ db.creds = Array.isArray(db.creds) ? db.creds : [];
 db.subs = db.subs || [];
 db.invites = db.invites || [];
 db.settings = db.settings || {}; db.settings.aiKeys = db.settings.aiKeys || {}; db.settings.aiModels = db.settings.aiModels || {};
-const isAdmin = user => !!user && (user.admin === true || ADMIN_UIDS.includes(user.id));
+const isAdmin = user => !!user && (user.admin === true || ADMIN_UIDS.includes(user.id) || (!!user.email && ADMIN_EMAILS.includes(String(user.email).trim().toLowerCase())));
 const SETTINGS_KEY = crypto.createHash('sha256').update(SECRET).digest();
 function encryptSetting(value) {
   const iv = crypto.randomBytes(12);
