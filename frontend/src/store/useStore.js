@@ -145,6 +145,16 @@ export const useStore = create((set, get) => {
     },
 
     async signOut() {
+      // Local account: signing out only ends the local session so the person can sign in
+      // online (e.g. as admin). The plan/workouts on this device are KEPT — clearing the
+      // owner lets the next account adopt and sync them instead of wiping the import.
+      if (isLocalUser(get().user)) {
+        clearSessionToken()
+        localStorage.removeItem(OWNER_KEY)
+        localStorage.removeItem('gym_guest')
+        get().setUser(null)
+        return
+      }
       try { await get().pushState(); await api('/api/logout', { method: 'POST', body: '{}' }) } catch (e) { /* */ }
       clearLocalSession()
     },
@@ -180,7 +190,7 @@ export const useStore = create((set, get) => {
         } else if (hasData(S)) {
           nativeSave(S)   // first run after an update from a file-less version: seed the mirror
         }
-        get().setGuest(false); if (get().user && !isLocalUser(get().user)) { (async () => { try { const me = await api('/api/me'); if (me.user && me.user.name) { get().setUser(me.user); await get().pullState() } } catch (e) { if (e.status === 401) get().setUser(null) } })() }
+        get().setGuest(false); if (get().user && !isLocalUser(get().user)) { (async () => { try { const me = await api('/api/me'); if (me.user && me.user.name) { get().setUser(me.user); await get().pullState() } } catch (e) { if (e.status === 401 && e.code === 'session_invalid') get().setUser(null) } })() }
         syncReminder(get().S)
         set({ ready: true })
         return
@@ -206,7 +216,7 @@ export const useStore = create((set, get) => {
           get().update(s => { s.reminder = { ...s.reminder, tz } })
         }
       } catch (e) {
-        if (e.status === 401) get().setUser(null)
+        if (e.status === 401 && e.code === 'session_invalid') get().setUser(null)
       }
       set({ ready: true })
     }

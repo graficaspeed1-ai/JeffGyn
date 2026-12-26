@@ -10,6 +10,7 @@ import { confirmSheet } from '../sheets.jsx'
 import Icon from '../components/Icon.jsx'
 import { Button } from '../components/ui.jsx'
 import { glyphOf, DEFAULT_GLYPH } from '../lib/glyphs.js'
+import { defaultOpenIds, toggleOpenId, readStoredOpen, storeOpen } from '../lib/accordion.js'
 
 // Admin-only: administrar o treino de um aluno (fichas + plano semanal).
 // Salva direto no estado sincronizado do aluno (PUT /api/admin/user/plan);
@@ -49,6 +50,10 @@ export default function AdminStudentPlan() {
   const [aiText, setAiText] = useState('')
   const [aiBusy, setAiBusy] = useState(false)
   const [pendingCustom, setPendingCustom] = useState([])
+  const [openIds, setOpenIds] = useState([])
+  const openKey = 'jeffgyn-admin-open-' + id
+  const setOpen = next => { setOpenIds(next); storeOpen(openKey, next) }
+  const toggleOpen = rid => setOpen(toggleOpenId(openIds, rid))
 
   const load = () => {
     setError(''); setConflict(false)
@@ -56,6 +61,7 @@ export default function AdminStudentPlan() {
       setData(d)
       setRoutines(clone(d.plan.routines || []))
       setWeek(clone(d.plan.week || {}))
+      setOpenIds(defaultOpenIds(d.plan.routines || [], d.plan.week || {}, new Date().getDay(), readStoredOpen(openKey)))
       setBaseTs(d.lastSync)
       setDirty(false)
       setPendingCustom([])
@@ -79,7 +85,7 @@ export default function AdminStudentPlan() {
 
   const addRoutine = () => {
     const r = { id: uid(), name: 'Novo treino', emoji: DEFAULT_GLYPH, ex: [] }
-    setRoutines(rs => [...rs, r]); touch()
+    setRoutines(rs => [...rs, r]); setOpen([...openIds, r.id]); touch()
   }
   const deleteRoutine = r => confirmSheet({
     title: 'Excluir “' + r.name + '”?',
@@ -90,13 +96,13 @@ export default function AdminStudentPlan() {
       touch()
     }
   })
-  const duplicateRoutine = r => { setRoutines(rs => [...rs, cloneRoutine(r, ' (cópia)')]); touch() }
+  const duplicateRoutine = r => { const c = cloneRoutine(r, ' (cópia)'); setRoutines(rs => [...rs, c]); setOpen([...openIds, c.id]); touch() }
 
   const copyMine = () => {
     const mine = (myState.routines || []).find(r => r.id === copyFrom)
     if (!mine) return
     const copied = cloneRoutine(mine)
-    setRoutines(rs => [...rs, copied])
+    setRoutines(rs => [...rs, copied]); setOpen([...openIds, copied.id])
     const extras = customExUsedBy(mine, myState.customEx || [])
     if (extras.length) setPendingCustom(list => [...list, ...extras.filter(x => !list.some(y => y.id === x.id))])
     setCopyFrom(''); touch()
@@ -117,7 +123,7 @@ export default function AdminStudentPlan() {
         })
       })
       const r = { id: uid(), name: result.routine.name, emoji: DEFAULT_GLYPH, notes: result.routine.notes || '', ex: result.routine.ex }
-      setRoutines(rs => [...rs, r]); touch(); setAiText('')
+      setRoutines(rs => [...rs, r]); setOpen([...openIds, r.id]); touch(); setAiText('')
       toast('Treino de IA criado para ' + student.name + '. Confira e salve.')
     } catch (e) { toast(e.message || 'Não foi possível gerar o treino.') }
     finally { setAiBusy(false) }
@@ -188,15 +194,17 @@ export default function AdminStudentPlan() {
 
     {!routines.length && <div className="empty">Este aluno ainda não tem fichas. Crie uma, copie um treino seu ou gere com IA.</div>}
 
-    {routines.map(r => <div className="card" key={r.id} style={{ marginBottom: 12 }}>
+    {routines.map(r => { const opened = openIds.includes(r.id); return <div className="card" key={r.id} style={{ marginBottom: 12 }}>
       <div className="row" style={{ gap: 8, alignItems: 'center' }}>
         <span className="lrow-i"><Icon name={glyphOf(r.emoji)} /></span>
-        <input className="input" style={{ flex: 1, fontWeight: 600 }} value={r.name} maxLength={60}
+        <input className="input" style={{ flex: 1, fontWeight: 600, minWidth: 0 }} value={r.name} maxLength={60}
           onChange={e => editRoutine(r.id, x => { x.name = e.target.value; return x })} />
+        <Button size="sm" variant="tinted" icon={opened ? 'chevronUp' : 'chevronDown'} onClick={() => toggleOpen(r.id)} aria-expanded={opened}>{opened ? 'Minimizar' : 'Expandir'}</Button>
       </div>
-      <div className="small dim" style={{ margin: '6px 0 4px' }}>
-        {r.ex.length} exercício(s){DAYS.filter(d => week[d.id] === r.id).length ? ' · ' + DAYS.filter(d => week[d.id] === r.id).map(d => d.name).join(', ') : ' · sem dia definido'}
+      <div className="small dim" style={{ margin: '6px 0 4px', cursor: 'pointer' }} onClick={() => toggleOpen(r.id)}>
+        {r.ex.length} exercício(s){DAYS.filter(d => week[d.id] === r.id).length ? ' · ' + DAYS.filter(d => week[d.id] === r.id).map(d => d.name).join(', ') : ' · sem dia definido'}{opened ? '' : ' · toque para abrir'}
       </div>
+      {opened && <>
 
       {r.ex.map((e, i) => {
         const ex = exById[e.id]
@@ -244,8 +252,10 @@ export default function AdminStudentPlan() {
         <Button size="sm" variant="tinted" icon="plus" onClick={() => setPickerFor(r.id)}>Adicionar exercício</Button>
         <Button size="sm" variant="tinted" onClick={() => duplicateRoutine(r)}>Duplicar ficha</Button>
         <Button size="sm" variant="tinted" icon="trash" onClick={() => deleteRoutine(r)}>Excluir ficha</Button>
+        <Button size="sm" variant="tinted" icon="chevronUp" onClick={() => toggleOpen(r.id)}>Minimizar</Button>
       </div>}
-    </div>)}
+      </>}
+    </div> })}
 
     <div className="card" style={{ marginBottom: 12 }}>
       <h3 style={{ marginTop: 0 }}>Copiar um treino meu</h3>

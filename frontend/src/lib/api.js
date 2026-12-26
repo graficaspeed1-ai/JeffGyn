@@ -30,7 +30,7 @@ const saveSessionToken = token => {
 
 export const isServerUnavailable = e => !!e && e.code === 'SERVER_UNAVAILABLE'
 const serverUnavailable = () => {
-  const e = new Error('Servidor indisponível no momento. Verifique sua internet e tente de novo — ou use uma conta local neste aparelho.')
+  const e = new Error('Não conseguimos conectar agora. Confira sua internet e tente de novo — ou entre com a conta salva neste aparelho.')
   e.code = 'SERVER_UNAVAILABLE'
   return e
 }
@@ -38,17 +38,27 @@ const serverUnavailable = () => {
 export async function api(path, opts = {}) {
   const url = path.startsWith('http') ? path : (API_BASE + path)
   const headers = { 'Content-Type': 'application/json', ...(API_BASE ? { 'X-JeffGyn-Client': 'app' } : {}), ...(opts.headers || {}) }
-  const isAuthEntry = path === '/api/auth/login' || path === '/api/auth/register'
-  if (isAuthEntry) clearSessionToken()
+  const isAuthEntry = path === '/api/auth/login' || path === '/api/auth/register' || path === '/api/auth/recover'
+  // A failed login attempt must NOT erase a saved session: the token is only
+  // replaced on success, cleared on explicit logout, or when the server
+  // confirms it is invalid (code session_invalid) — never on a transient
+  // 401 (wrong password) or a server outage.
   const token = isAuthEntry ? null : sessionToken()
   if (token && !headers.Authorization) headers.Authorization = 'Bearer ' + token
   let r
   const { timeoutMs = 30000, ...fetchOpts } = opts
+  const attempt = async ms => {
+    const signal = typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(ms) : undefined
+    return fetch(url, { credentials: 'include', ...fetchOpts, headers, ...(signal ? { signal } : {}) })
+  }
   try {
-    const signal = typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(timeoutMs) : undefined
-    r = await fetch(url, { credentials: 'include', ...fetchOpts, headers, ...(signal ? { signal } : {}) })
+    r = await attempt(timeoutMs)
   } catch {
-    throw serverUnavailable()
+    // Render free dorme e pode levar ~1 min para acordar: no login/cadastro,
+    // tenta de novo com prazo maior antes de cair na conta local (senão o
+    // erro vira "senha incorreta" da conta local, que confunde).
+    if (!isAuthEntry) throw serverUnavailable()
+    try { r = await attempt(70000) } catch { throw serverUnavailable() }
   }
   // Resposta que não é JSON (ex.: HTML de um servidor sem a API, página de
   // erro do proxy) nunca pode virar {} silencioso: é servidor indisponível.
@@ -57,9 +67,10 @@ export async function api(path, opts = {}) {
   try { data = text ? JSON.parse(text) : null } catch { data = null }
   if (!data || typeof data !== 'object') throw serverUnavailable()
   if (!r.ok) {
-    if (r.status === 401) clearSessionToken()
+    if (r.status === 401 && data.code === 'session_invalid') clearSessionToken()
     const e = new Error(data.error || ('HTTP ' + r.status))
     e.status = r.status
+    e.code = data.code || null
     throw e
   }
   if (data.token) saveSessionToken(data.token)
@@ -130,7 +141,7 @@ export async function registerLocalAccount({ name, email, password }) {
   if (String(password || '').length < 8) throw new Error('A senha precisa ter pelo menos 8 caracteres.')
   const accounts = readLocalAccounts()
   if (accounts.some(a => a.email === cleanEmail)) {
-    throw new Error('Já existe uma conta local com este e-mail neste aparelho. Toque em Entrar.')
+    throw new Error('Já existe uma conta com este e-mail salva neste aparelho. Toque em Entrar.')
   }
   const salt = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('')
   const account = {
@@ -138,7 +149,7 @@ export async function registerLocalAccount({ name, email, password }) {
     name: cleanName,
     email: cleanEmail,
     salt,
-    passwordHash: await hashPassword(String(password), salt),
+    passwordHash: await hashPassword(String(password).normalize('NFC'), salt),
     created: new Date().toISOString()
   }
   accounts.push(account)
@@ -151,15 +162,15 @@ export async function loginLocalAccount({ email, password }) {
   const accounts = readLocalAccounts()
   const account = accounts.find(a => a.email === cleanEmail)
   if (!account) {
-    throw new Error('Conta local não encontrada neste aparelho. Toque em Criar conta para cadastrar, ou tente o login online quando o servidor voltar.')
+    throw new Error('Não achamos uma conta com este e-mail neste aparelho. Toque em Criar conta de aluno para se cadastrar, ou confira sua internet e tente entrar de novo.')
   }
   const stored = String(account.passwordHash || '')
   const hash = stored.startsWith('pbkdf2$')
-    ? await hashPassword(String(password || ''), account.salt)
-    : await legacyHashPassword(String(password || ''), account.salt)
-  if (!timingSafeEq(hash, stored)) throw new Error('E-mail ou senha incorretos para a conta local deste aparelho.')
+    ? await hashPassword(String(password || '').normalize('NFC'), account.salt)
+    : await legacyHashPassword(String(password || '').normalize('NFC'), account.salt)
+  if (!timingSafeEq(hash, stored)) throw new Error('E-mail ou senha incorretos para a conta salva neste aparelho.')
   if (!stored.startsWith('pbkdf2$')) {   // upgrade legacy hash in place
-    account.passwordHash = await hashPassword(String(password || ''), account.salt)
+    account.passwordHash = await hashPassword(String(password || '').normalize('NFC'), account.salt)
     writeLocalAccounts(accounts)
   }
   return publicLocalUser(account)

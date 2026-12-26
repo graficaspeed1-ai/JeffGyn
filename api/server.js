@@ -18,8 +18,11 @@ const PUBLIC_HOST = process.env.RENDER_EXTERNAL_HOSTNAME || 'localhost';
 const RP_ID = process.env.RP_ID || PUBLIC_HOST;
 const ORIGIN = process.env.ORIGIN || (PUBLIC_HOST === 'localhost' ? 'http://localhost:8080' : 'https://' + PUBLIC_HOST);
 const RP_NAME = process.env.RP_NAME || 'Meu JeffGyn';
-// Admin dashboard (issue): admins are matched by uid; INVITE_ONLY gates new signups behind a
-// code the admin generates. Both default off so a fresh self-hosted instance stays open.
+// Admin dashboard (issue): admins are matched by uid or by owner e-mail (ADMIN_EMAILS);
+// INVITE_ONLY gates new signups behind a code the admin generates. Both default off so a
+// fresh self-hosted instance stays open. ADMIN_EMAILS survives ephemeral-disk redeploys:
+// the owner re-registers/logs in with that e-mail and is admin again, even if another
+// account was created first after the wipe.
 const ADMIN_UIDS = (process.env.ADMIN_UIDS || '').split(',').map(s => s.trim()).filter(Boolean);
 const ADMIN_EMAILS = (process.env.ADMIN_EMAILS || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
 const INVITE_ONLY = /^(1|true|yes|on)$/i.test(process.env.INVITE_ONLY || '');
@@ -35,9 +38,60 @@ const SECURE = /^https:/i.test(ORIGIN) ? ' Secure;' : ''; const SAME_SITE = 'Lax
 fs.mkdirSync(DATA, { recursive: true });
 
 /* ---------- secret + db ---------- */
+// SESSION_SECRET (env) keeps sessions valid across redeploys on ephemeral
+// disks. Set it once in the host (Render: generateValue / sync:false) and
+// never change it casually: changing it signs everyone out and makes saved
+// AI keys undecryptable. Fallback: a file in DATA_DIR (fine for self-host
+// with a persistent disk; on ephemeral disk it rotates every redeploy).
 const secretFile = path.join(DATA, 'secret');
-if (!fs.existsSync(secretFile)) fs.writeFileSync(secretFile, crypto.randomBytes(32).toString('hex'), { mode: 0o600 });
-const SECRET = fs.readFileSync(secretFile, 'utf8').trim();
+if (!process.env.SESSION_SECRET && !fs.existsSync(secretFile)) fs.writeFileSync(secretFile, crypto.randomBytes(32).toString('hex'), { mode: 0o600 });
+const SECRET = (process.env.SESSION_SECRET || fs.readFileSync(secretFile, 'utf8')).trim();
+if (SECRET.length < 32) console.error('WARNING: SESSION_SECRET is short (<32 chars); use a long random value.');
+
+/* ---------- external persistence (optional, Supabase/Postgres) ----------
+   Without env vars the app keeps working exactly as before (JSON files in
+   DATA_DIR). With SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY set on the
+   SERVER ONLY (never in the frontend/APK), db + per-user states + VAPID
+   keys are mirrored to a `jeffgyn_kv` table (see api/supabase-jeffgyn.sql)
+   and restored on boot, so ephemeral-disk redeploys stop erasing accounts.
+   Local files remain a cache/backup; remote writes are queued and retried. */
+const SUPABASE_URL = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
+const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+const REMOTE = !!(SUPABASE_URL && SUPABASE_KEY);
+const remoteQueue = new Map(); // key -> value (latest wins)
+let remoteTimer = null, remoteFlushing = false;
+async function remoteFetch(pathname, opts = {}) {
+  const r = await fetch(SUPABASE_URL + '/rest/v1/' + pathname, {
+    ...opts,
+    headers: { apikey: SUPABASE_KEY, Authorization: 'Bearer ' + SUPABASE_KEY, 'Content-Type': 'application/json', ...(opts.headers || {}) },
+    signal: AbortSignal.timeout(15000)
+  });
+  if (!r.ok) throw new Error('supabase ' + r.status + ' ' + (await r.text().catch(() => '')).slice(0, 200));
+  return r;
+}
+function queueRemote(key, value) {
+  if (!REMOTE) return;
+  remoteQueue.set(key, value);
+  clearTimeout(remoteTimer);
+  remoteTimer = setTimeout(flushRemote, 800);
+  remoteTimer.unref?.();
+}
+async function flushRemote() {
+  if (!REMOTE || remoteFlushing || !remoteQueue.size) return;
+  remoteFlushing = true;
+  const batch = [...remoteQueue.entries()]; remoteQueue.clear();
+  try {
+    await remoteFetch('jeffgyn_kv?on_conflict=key', {
+      method: 'POST',
+      headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify(batch.map(([key, value]) => ({ key, value, updated_at: new Date().toISOString() })))
+    });
+  } catch (e) {
+    console.error('remote persistence failed, will retry:', e.message);
+    for (const [k, v] of batch) if (!remoteQueue.has(k)) remoteQueue.set(k, v);
+    clearTimeout(remoteTimer); remoteTimer = setTimeout(flushRemote, 15000); remoteTimer.unref?.();
+  } finally { remoteFlushing = false; }
+}
 
 const dbFile = path.join(DATA, 'db.json');
 let db = { users: [], creds: [], subs: [], invites: [] };
@@ -54,8 +108,10 @@ db.users = Array.isArray(db.users) ? db.users : [];
 db.creds = Array.isArray(db.creds) ? db.creds : [];
 db.subs = db.subs || [];
 db.invites = db.invites || [];
+db.workoutDeliveries = Array.isArray(db.workoutDeliveries) ? db.workoutDeliveries : [];
 db.settings = db.settings || {}; db.settings.aiKeys = db.settings.aiKeys || {}; db.settings.aiModels = db.settings.aiModels || {};
-const isAdmin = user => !!user && (user.admin === true || ADMIN_UIDS.includes(user.id) || (!!user.email && ADMIN_EMAILS.includes(String(user.email).trim().toLowerCase())));
+const isAdmin = user => !!user && (user.admin === true || ADMIN_UIDS.includes(user.id)
+  || (!!user.email && ADMIN_EMAILS.includes(String(user.email).trim().toLowerCase())));
 const SETTINGS_KEY = crypto.createHash('sha256').update(SECRET).digest();
 function encryptSetting(value) {
   const iv = crypto.randomBytes(12);
@@ -72,7 +128,8 @@ function decryptSetting(value) {
     return Buffer.concat([decipher.update(Buffer.from(data, 'base64url')), decipher.final()]).toString('utf8');
   } catch { return ''; }
 }
-function saveDb() { atomicWrite(dbFile, JSON.stringify(db, null, 2)); }
+function saveDb() { atomicWrite(dbFile, JSON.stringify(db, null, 2)); queueRemote('db', db); }
+function writeState(uid, S) { atomicWrite(stateFile(uid), JSON.stringify(S)); queueRemote('state:' + uid, S); }
 function atomicWrite(file, content) {
   const tmp = file + '.tmp';
   const fd = fs.openSync(tmp, 'w', 0o600);
@@ -152,6 +209,43 @@ function sanitizePlan(plan) {
       desc: cleanStr(x.desc, 1000), tg: cleanStr(x.tg, 40), eq: cleanStr(x.eq, 40) || 'custom', custom: true
     }));
   return { routines, week, customExAdd };
+}
+
+/* ---------- enviar treino para o aluno (entrega pendente com aceite) ---------- */
+// Admin sends a workout/weekly plan; it stays PENDING until the student accepts
+// in their own logged-in app. Nothing is applied silently. Accepting merges the
+// routines into the student's state (new ids on collision, week overlaid) and
+// preserves workouts/bodyweight/profile/settings untouched.
+function publicDelivery(d) {
+  return {
+    id: d.id, name: d.name, fromName: d.fromName, createdAt: d.createdAt,
+    routines: (d.plan.routines || []).map(r => ({ id: r.id, name: r.name, emoji: r.emoji, count: (r.ex || []).length })),
+    week: d.plan.week || {}
+  };
+}
+function applyDeliveryToState(S, plan) {
+  const existing = Array.isArray(S.routines) ? S.routines : [];
+  const taken = new Set(existing.map(r => r.id));
+  const remap = {};
+  const added = [];
+  for (const r of plan.routines || []) {
+    let id = r.id;
+    if (taken.has(id)) id = 'r' + crypto.randomBytes(8).toString('hex');
+    taken.add(id); remap[r.id] = id;
+    added.push({ ...r, id });
+  }
+  S.routines = [...existing, ...added];
+  const week = (S.week && typeof S.week === 'object' && !Array.isArray(S.week)) ? { ...S.week } : {};
+  for (const [d, rid] of Object.entries(plan.week || {})) if (remap[rid]) week[d] = remap[rid];
+  S.week = week;
+  if ((plan.customExAdd || []).length) {
+    const have = new Set((Array.isArray(S.customEx) ? S.customEx : []).map(x => x.id));
+    S.customEx = [...(Array.isArray(S.customEx) ? S.customEx : []),
+      ...plan.customExAdd.filter(x => !have.has(x.id))];
+  }
+  delete S.active;
+  S._ts = Math.max(Date.now(), (+S._ts || 0) + 1);
+  return added.length;
 }
 
 /* ---------- push notifications (Web Push / VAPID) ---------- */
@@ -293,7 +387,7 @@ function readSession(req) {
 // Guard for /api/admin/* — resolves the caller and 401/403s if they aren't an admin.
 function requireAdmin(req, res) {
   const user = readSession(req);
-  if (!user) { json(res, 401, { error: 'not signed in' }); return null; }
+  if (!user) { json(res, 401, { error: 'not signed in', code: 'session_invalid' }); return null; }
   if (!isAdmin(user)) { json(res, 403, { error: 'forbidden' }); return null; }
   return user;
 }
@@ -377,16 +471,38 @@ function livePresence(uid) {
 }
 setInterval(() => { for (const [k, v] of presence) if (Date.now() - v.updatedAt > PRESENCE_TTL) presence.delete(k); }, 30000).unref();
 
+/* ---------- recovery code (shown once at signup, stored hashed) ---------- */
+function issueRecoveryCode(user) {
+  const raw = crypto.randomBytes(9).toString('hex').toUpperCase(); // 18 hex chars
+  const code = raw.match(/.{1,6}/g).join('-');
+  user.recoverySalt = crypto.randomBytes(16).toString('hex');
+  user.recoveryHash = crypto.createHash('sha256').update(user.recoverySalt + ':' + code).digest('hex');
+  return code;
+}
+function checkRecoveryCode(user, code) {
+  if (!user?.recoveryHash || !user?.recoverySalt) return false;
+  const clean = String(code || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const grouped = clean.match(/.{1,6}/g)?.join('-') || '';
+  const got = Buffer.from(crypto.createHash('sha256').update(user.recoverySalt + ':' + grouped).digest('hex'));
+  const want = Buffer.from(user.recoveryHash);
+  return got.length === want.length && crypto.timingSafeEqual(got, want);
+}
+async function setPassword(user, password) {
+  user.passwordSalt = crypto.randomBytes(16).toString('hex');
+  user.passwordHash = await new Promise((resolve, reject) => crypto.scrypt(password, user.passwordSalt, 64, (err, key) => err ? reject(err) : resolve(key.toString('hex'))));
+  user.sv = sessionVersion(user) + 1; // sign out every other session
+}
+
 /* ---------- routes ---------- */
 const routes = {
-  'GET /api/health': async (req, res) => json(res, 200, { ok: true }),
+  'GET /api/health': async (req, res) => json(res, 200, { ok: true, persistence: REMOTE ? 'supabase' : 'local' }),
 
   // Public config the login screen needs before anyone is signed in.
   'GET /api/config': async (req, res) => json(res, 200, { invite_only: INVITE_ONLY }),
 
   'GET /api/me': async (req, res) => {
     const user = readSession(req);
-    if (!user) return json(res, 401, { error: 'not signed in' });
+    if (!user) return json(res, 401, { error: 'not signed in', code: 'session_invalid' });
     json(res, 200, { user: { id: user.id, name: user.name, admin: isAdmin(user) } });
   },
 
@@ -409,8 +525,11 @@ const routes = {
     // Re-check after the scrypt await: a concurrent signup may have taken this e-mail meanwhile.
     if (db.users.some(u => u.email === email)) return json(res, 409, { error: 'Este e-mail já possui cadastro. Entre na sua conta.' });
     const user = { id: crypto.randomBytes(12).toString('base64url'), name, email, passwordSalt: salt, passwordHash, created: new Date().toISOString() };
-    // The first account on a fresh installation becomes the gym administrator.
-    if (!db.users.some(isAdmin)) user.admin = true;
+    // First account administers ONLY on a fresh self-host with no owner
+    // configured. When ADMIN_EMAILS/ADMIN_UIDS exist, nobody becomes admin
+    // by signing up first after a wipe — only the configured owner e-mails.
+    if (!ADMIN_EMAILS.length && !ADMIN_UIDS.length && !db.users.some(isAdmin)) user.admin = true;
+    const recoveryCode = issueRecoveryCode(user);
     if (INVITE_ONLY) {
       const invite = db.invites.find(i => i.code === code && !i.usedBy && !i.revoked);
       if (!invite) return json(res, 403, { error: 'O convite não está mais válido. Solicite outro.' });
@@ -418,7 +537,7 @@ const routes = {
     }
     db.users.push(user);
     saveDb();
-    json(res, 201, { user: { id: user.id, name: user.name, admin: isAdmin(user) } }, { 'Set-Cookie': sessionCookie(user), 'X-Include-Token': req.headers['x-jeffgyn-client'] === 'app' ? '1' : '0' });
+    json(res, 201, { user: { id: user.id, name: user.name, admin: isAdmin(user) }, recoveryCode }, { 'Set-Cookie': sessionCookie(user), 'X-Include-Token': req.headers['x-jeffgyn-client'] === 'app' ? '1' : '0' });
   },
 
   'POST /api/auth/login': async (req, res) => {
@@ -442,10 +561,33 @@ const routes = {
       attempt.count += 1; attempt.seen = Date.now();
       if (attempt.count >= 8) { attempt.count = 0; attempt.until = Date.now() + 15 * 60000; }
       authAttempts.set(key, attempt);
-      return json(res, 401, { error: 'E-mail ou senha incorretos.' });
+      // Distinct codes/messages on purpose (owner request): a wiped/missing
+      // account must not look like a wrong password. Rate limiting above
+      // still throttles probing; scrypt timing is kept constant either way.
+      if (!user) return json(res, 404, { error: 'Não achamos uma conta com este e-mail. Confira o e-mail ou crie sua conta com ele.', code: 'account_not_found' });
+      if (user.disabled) return json(res, 403, { error: 'Esta conta está desativada. Fale com o administrador.', code: 'account_disabled' });
+      return json(res, 401, { error: 'A conta existe, mas a senha não conferiu. Confira a senha ou use “Esqueci minha senha”.', code: 'wrong_password' });
     }
     authAttempts.delete(key);
     json(res, 200, { user: { id: user.id, name: user.name, admin: isAdmin(user) } }, { 'Set-Cookie': sessionCookie(user), 'X-Include-Token': req.headers['x-jeffgyn-client'] === 'app' ? '1' : '0' });
+  },
+
+  // Esqueci minha senha: e-mail + código de recuperação (entregue no
+  // cadastro, guardado com hash). Emite código novo e derruba as sessões.
+  'POST /api/auth/recover': async (req, res) => {
+    const body = await readBody(req);
+    const email = String(body.email || '').trim().toLowerCase().slice(0, 254);
+    const next = String(body.newPassword || '').normalize('NFC');
+    if (rateLimited('recover:' + clientIp(req) + ':' + email, 8, 3600000)) return json(res, 429, { error: 'Muitas tentativas. Aguarde e tente novamente.' });
+    if (next.length < 8 || next.length > 200) return json(res, 400, { error: 'A nova senha precisa ter entre 8 e 200 caracteres.' });
+    const user = db.users.find(u => u.email === email && u.passwordHash);
+    if (!user) return json(res, 404, { error: 'Não achamos uma conta com este e-mail.', code: 'account_not_found' });
+    if (user.disabled) return json(res, 403, { error: 'Esta conta está desativada. Fale com o administrador.', code: 'account_disabled' });
+    if (!checkRecoveryCode(user, body.recoveryCode)) return json(res, 401, { error: 'Código de recuperação incorreto. Confira o código guardado no cadastro ou peça ao administrador para redefinir sua senha.', code: 'wrong_recovery_code' });
+    await setPassword(user, next);
+    const recoveryCode = issueRecoveryCode(user);
+    saveDb();
+    json(res, 200, { user: { id: user.id, name: user.name, admin: isAdmin(user) }, recoveryCode }, { 'Set-Cookie': sessionCookie(user), 'X-Include-Token': req.headers['x-jeffgyn-client'] === 'app' ? '1' : '0' });
   },
 
   // Trocar senha estando logado (web ou APK). Exige a senha atual; ao trocar,
@@ -516,7 +658,7 @@ const routes = {
       if (!invite) return json(res, 403, { error: 'invite code is no longer valid — ask for a new one' });
     }
     const user = { id: c.uid, name: c.name, created: new Date().toISOString() };
-    if (!db.users.some(isAdmin)) user.admin = true;   // first account administers, passkey or e-mail
+    if (!ADMIN_EMAILS.length && !ADMIN_UIDS.length && !db.users.some(isAdmin)) user.admin = true;   // first account administers only without a configured owner
     if (invite) { user.invitedBy = invite.code; invite.usedBy = user.id; invite.usedAt = user.created; }
     db.users.push(user);
     db.creds.push({
@@ -577,7 +719,7 @@ const routes = {
   // it no longer accepts. Passkeys are untouched: signing back in works immediately.
   'POST /api/logout/all': async (req, res) => {
     const user = readSession(req);
-    if (!user) return json(res, 401, { error: 'not signed in' });
+    if (!user) return json(res, 401, { error: 'not signed in', code: 'session_invalid' });
     user.sv = sessionVersion(user) + 1;
     saveDb();
     json(res, 200, { ok: true }, { 'Set-Cookie': clearCookie });
@@ -697,7 +839,7 @@ const routes = {
 
   'GET /api/data': async (req, res) => {
     const user = readSession(req);
-    if (!user) return json(res, 401, { error: 'not signed in' });
+    if (!user) return json(res, 401, { error: 'not signed in', code: 'session_invalid' });
     try {
       const state = JSON.parse(fs.readFileSync(stateFile(user.id), 'utf8'));
       json(res, 200, { state });
@@ -706,14 +848,14 @@ const routes = {
 
   'PUT /api/data': async (req, res) => {
     const user = readSession(req);
-    if (!user) return json(res, 401, { error: 'not signed in' });
+    if (!user) return json(res, 401, { error: 'not signed in', code: 'session_invalid' });
     const body = await readBody(req);
     if (!body.state || typeof body.state !== 'object' || Array.isArray(body.state)) return json(res, 400, { error: 'state required' });
     const existing = readState(user.id);
     if (existing && (+existing._ts || 0) > (+body.state._ts || 0) && !body.force)
       return json(res, 409, { error: 'stale state — pull before pushing', ts: existing._ts || null });
     delete body.state.active;              // in-progress workouts stay device-local
-    atomicWrite(stateFile(user.id), JSON.stringify(body.state));
+    writeState(user.id, body.state);
     json(res, 200, { ok: true, ts: body.state._ts || null });
   },
 
@@ -721,7 +863,7 @@ const routes = {
 
   'POST /api/push/subscribe': async (req, res) => {
     const user = readSession(req);
-    if (!user) return json(res, 401, { error: 'not signed in' });
+    if (!user) return json(res, 401, { error: 'not signed in', code: 'session_invalid' });
     const body = await readBody(req);
     const sub = body.subscription;
     if (!sub?.endpoint || !sub?.keys?.p256dh || !sub?.keys?.auth) return json(res, 400, { error: 'invalid subscription' });
@@ -736,7 +878,7 @@ const routes = {
 
   'POST /api/push/unsubscribe': async (req, res) => {
     const user = readSession(req);
-    if (!user) return json(res, 401, { error: 'not signed in' });
+    if (!user) return json(res, 401, { error: 'not signed in', code: 'session_invalid' });
     const body = await readBody(req);
     db.subs = db.subs.filter(s => !(s.userId === user.id && s.endpoint === body.endpoint));
     saveDb();
@@ -745,14 +887,14 @@ const routes = {
 
   'POST /api/push/test': async (req, res) => {
     const user = readSession(req);
-    if (!user) return json(res, 401, { error: 'not signed in' });
+    if (!user) return json(res, 401, { error: 'not signed in', code: 'session_invalid' });
     await sendPush(user.id, { title: 'openGym', body: 'Test notification ✅ — this is what alerts look like.', tag: 'test' });
     json(res, 200, { ok: true });
   },
 
   'POST /api/push/rest-timer': async (req, res) => {
     const user = readSession(req);
-    if (!user) return json(res, 401, { error: 'not signed in' });
+    if (!user) return json(res, 401, { error: 'not signed in', code: 'session_invalid' });
     const body = await readBody(req);
     const sec = Math.max(1, Math.min(3600, Math.round(+body.seconds || 0)));
     if (!sec) return json(res, 400, { error: 'seconds required' });
@@ -762,7 +904,7 @@ const routes = {
 
   'POST /api/push/rest-timer/cancel': async (req, res) => {
     const user = readSession(req);
-    if (!user) return json(res, 401, { error: 'not signed in' });
+    if (!user) return json(res, 401, { error: 'not signed in', code: 'session_invalid' });
     cancelRestTimer(user.id);
     json(res, 200, { ok: true });
   },
@@ -770,7 +912,7 @@ const routes = {
   // Live-workout heartbeat: client pings while a workout is on screen; { active:false } drops it.
   'POST /api/activity': async (req, res) => {
     const user = readSession(req);
-    if (!user) return json(res, 401, { error: 'not signed in' });
+    if (!user) return json(res, 401, { error: 'not signed in', code: 'session_invalid' });
     const body = await readBody(req);
     if (body.active) {
       presence.set(user.id, {
@@ -782,6 +924,65 @@ const routes = {
       });
     } else presence.delete(user.id);
     json(res, 200, { ok: true });
+  },
+
+  /* ---------- enviar treino: admin envia, aluno aceita/recusa ---------- */
+  'POST /api/admin/workout/send': async (req, res) => {
+    const admin = requireAdmin(req, res);
+    if (!admin) return;
+    const body = await readBody(req);
+    const student = db.users.find(x => x.id === body.studentId);
+    if (!student) return json(res, 404, { error: 'Aluno não encontrado.' });
+    if (student.disabled) return json(res, 400, { error: 'Este aluno está com a conta desativada.' });
+    const plan = sanitizePlan(body.plan);
+    if (!plan || !plan.routines.length) return json(res, 400, { error: 'Escolha um treino válido para enviar.' });
+    if (plan.routines.some(r => !r.ex.length)) return json(res, 400, { error: 'O treino escolhido está sem exercícios.' });
+    const pending = db.workoutDeliveries.filter(d => d.studentId === student.id && d.status === 'pending');
+    if (pending.length >= 20) return json(res, 429, { error: 'Este aluno já tem muitos treinos aguardando aceite.' });
+    const name = cleanStr(body.name, 80) || plan.routines.map(r => r.name).join(' + ').slice(0, 80);
+    const delivery = {
+      id: crypto.randomBytes(12).toString('hex'),
+      studentId: student.id, fromId: admin.id, fromName: admin.name,
+      name, plan, status: 'pending', createdAt: new Date().toISOString()
+    };
+    db.workoutDeliveries.push(delivery);
+    // Keep history bounded: last 200 deliveries overall.
+    if (db.workoutDeliveries.length > 200) db.workoutDeliveries = db.workoutDeliveries.slice(-200);
+    saveDb();
+    sendPush(student.id, { title: 'Você recebeu um treino', body: name + ' — abra o JeffGyn para aceitar.', tag: 'workout-delivery' }).catch(() => {});
+    json(res, 201, { ok: true, delivery: publicDelivery(delivery), student: { id: student.id, name: student.name } });
+  },
+
+  // Student inbox: only their own pending deliveries.
+  'GET /api/workout/inbox': async (req, res) => {
+    const user = readSession(req);
+    if (!user) return json(res, 401, { error: 'not signed in', code: 'session_invalid' });
+    const deliveries = db.workoutDeliveries
+      .filter(d => d.studentId === user.id && d.status === 'pending')
+      .map(publicDelivery);
+    json(res, 200, { deliveries });
+  },
+
+  'POST /api/workout/inbox/respond': async (req, res) => {
+    const user = readSession(req);
+    if (!user) return json(res, 401, { error: 'not signed in', code: 'session_invalid' });
+    const body = await readBody(req);
+    const delivery = db.workoutDeliveries.find(d => d.id === body.id && d.studentId === user.id && d.status === 'pending');
+    if (!delivery) return json(res, 404, { error: 'Treino recebido não encontrado.' });
+    if (body.action === 'decline') {
+      delivery.status = 'declined'; delivery.resolvedAt = new Date().toISOString();
+      saveDb();
+      return json(res, 200, { ok: true, status: 'declined' });
+    }
+    if (body.action !== 'accept') return json(res, 400, { error: 'Ação inválida.' });
+    const S = readState(user.id) || {};
+    const added = applyDeliveryToState(S, delivery.plan);
+    S._workoutReceivedAt = S._ts;
+    S._workoutReceivedFrom = delivery.fromId;
+    writeState(user.id, S);
+    delivery.status = 'accepted'; delivery.resolvedAt = new Date().toISOString();
+    saveDb();
+    json(res, 200, { ok: true, status: 'accepted', added, ts: S._ts });
   },
 
   /* ---------- admin dashboard ---------- */
@@ -877,8 +1078,23 @@ const routes = {
     S._ts = Math.max(Date.now(), (+S._ts || 0) + 1);
     S._adminEditedAt = S._ts;
     S._adminEditedBy = admin.id;
-    atomicWrite(stateFile(u.id), JSON.stringify(S));
+    writeState(u.id, S);
     json(res, 200, { ok: true, ts: S._ts, routines: S.routines.length });
+  },
+
+  // Admin redefine a senha de um aluno (sem código de recuperação). A senha
+  // nova é combinada fora do app; aqui ela nunca é devolvida nem registrada.
+  'POST /api/admin/user/reset-password': async (req, res) => {
+    if (!requireAdmin(req, res)) return;
+    const body = await readBody(req);
+    const u = db.users.find(x => x.id === body.id);
+    if (!u) return json(res, 404, { error: 'Aluno não encontrado.' });
+    const next = String(body.newPassword || '').normalize('NFC');
+    if (next.length < 8 || next.length > 200) return json(res, 400, { error: 'A nova senha precisa ter entre 8 e 200 caracteres.' });
+    await setPassword(u, next);
+    const recoveryCode = issueRecoveryCode(u);
+    saveDb();
+    json(res, 200, { ok: true, id: u.id, recoveryCode });
   },
 
   'POST /api/admin/user/disable': async (req, res) => {
@@ -935,7 +1151,7 @@ const SECURITY_HEADERS = {
   'Referrer-Policy': 'no-referrer',
   ...(SECURE ? { 'Strict-Transport-Security': 'max-age=31536000; includeSubDomains' } : {})
 };
-http.createServer(async (req, res) => { for (const [k, v] of Object.entries({ ...SECURITY_HEADERS, ...corsHeaders(req) })) res.setHeader(k, v); if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+const server = http.createServer(async (req, res) => { for (const [k, v] of Object.entries({ ...SECURITY_HEADERS, ...corsHeaders(req) })) res.setHeader(k, v); if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
   const url = new URL(req.url, 'http://x');
   const key = req.method + ' ' + url.pathname;
   const handler = routes[key];
@@ -976,4 +1192,43 @@ http.createServer(async (req, res) => { for (const [k, v] of Object.entries({ ..
     console.error(key, e);
     if (!res.headersSent && !res.destroyed && !res.writableEnded) { try { json(res, 500, { error: 'server error' }); } catch {} }
   }
-}).listen(PORT, () => console.log(`gym-api on :${PORT} (rpID=${RP_ID}, origin=${ORIGIN})`));
+});
+async function hydrateFromRemote() {
+  if (!REMOTE) return;
+  try {
+    const r = await remoteFetch('jeffgyn_kv?select=key,value');
+    const rows = await r.json();
+    let restored = 0;
+    for (const row of Array.isArray(rows) ? rows : []) {
+      if (row.key === 'db' && row.value && Array.isArray(row.value.users)) {
+        // Remote wins only when it actually has accounts, or local is empty:
+        // never let an empty remote row erase a populated local db.
+        if (row.value.users.length || !db.users.length) {
+          db = row.value;
+          db.users = Array.isArray(db.users) ? db.users : [];
+          db.creds = Array.isArray(db.creds) ? db.creds : [];
+          db.subs = db.subs || []; db.invites = db.invites || [];
+          db.workoutDeliveries = Array.isArray(db.workoutDeliveries) ? db.workoutDeliveries : [];
+          db.settings = db.settings || {}; db.settings.aiKeys = db.settings.aiKeys || {}; db.settings.aiModels = db.settings.aiModels || {};
+          atomicWrite(dbFile, JSON.stringify(db, null, 2)); restored++;
+        }
+      } else if (row.key.startsWith('state:') && row.value && typeof row.value === 'object') {
+        const uid = row.key.slice(6);
+        const local = readState(uid);
+        if (!local || (+row.value._ts || 0) >= (+local._ts || 0)) { atomicWrite(stateFile(uid), JSON.stringify(row.value)); restored++; }
+      } else if (row.key === 'vapid' && row.value?.publicKey && row.value?.privateKey) {
+        vapid = row.value;
+        fs.writeFileSync(vapidFile, JSON.stringify(vapid), { mode: 0o600 });
+        webpush.setVapidDetails(VAPID_SUBJECT, vapid.publicKey, vapid.privateKey);
+        restored++;
+      }
+    }
+    console.log('remote persistence: restored', restored, 'record(s) from Supabase');
+    // Seed/refresh remote with whatever local state survived (first run).
+    queueRemote('db', db); queueRemote('vapid', vapid);
+    for (const u of db.users) { const S = readState(u.id); if (S) queueRemote('state:' + u.id, S); }
+  } catch (e) {
+    console.error('remote persistence unavailable at boot, continuing with local files:', e.message);
+  }
+}
+hydrateFromRemote().finally(() => server.listen(PORT, () => console.log(`gym-api on :${PORT} (rpID=${RP_ID}, origin=${ORIGIN}, persistence=${REMOTE ? 'supabase' : 'local'})`)));

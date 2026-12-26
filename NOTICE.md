@@ -54,3 +54,14 @@ and are **not** covered by openGym's AGPL license — they remain under that dat
 The media files are not distributed in this repository; they are downloaded from the upstream
 source on first run. If you redistribute openGym with the media included, review the upstream
 license first.
+
+## 3D exercise player & clips
+
+The optional 3D exercise view (`frontend/src/lib/exercise3d/`, player code adapted
+from the library's web player) and the exercise clips it streams on demand from
+https://cihataykas.github.io/talktofit-3d-exercises come from
+[**cihataykas/talktofit-3d-exercises**](https://github.com/cihataykas/talktofit-3d-exercises),
+used under the **MIT License** (full text in
+`frontend/public/LICENSE-exercise-3d.txt`). The library's name and logo are not
+covered by that license and are not used in the app. Clip data is not bundled;
+it is fetched from the upstream site only when the user opens the 3D view.

@@ -8,6 +8,7 @@ import { workoutVolume, setsDone } from '../lib/history.js'
 import { confirmSheet } from '../sheets.jsx'
 import Icon from '../components/Icon.jsx'
 import { Button, PasswordField } from '../components/ui.jsx'
+import { buildWorkoutDelivery } from '../lib/workoutDelivery.js'
 
 // Admin-only operator dashboard (owner passkey + admin flag; guarded again server-side).
 // Deliberately English-only — it isn't part of the translated end-user surface, so it stays
@@ -30,6 +31,14 @@ function UserDetail({ id, onChanged, close }) {
   useEffect(() => { api('/api/admin/user?id=' + encodeURIComponent(id)).then(setD).catch(e => toast(e.message)) }, [id])
   if (!d) return <div className="muted small">Loading…</div>
   const u = d.user
+  const [newPassword, setNewPassword] = useState('')
+  const [resetCode, setResetCode] = useState('')
+  const resetPassword = () => {
+    if (newPassword.length < 8) return toast('A nova senha precisa ter pelo menos 8 caracteres.')
+    api('/api/admin/user/reset-password', { method: 'POST', body: JSON.stringify({ id: u.id, newPassword }) })
+      .then(r => { setResetCode(r.recoveryCode || ''); setNewPassword(''); toast('Senha redefinida. Passe a senha nova ao aluno fora do app.') })
+      .catch(e => toast(e.message))
+  }
   const setDisabled = disabled => {
     api('/api/admin/user/disable', { method: 'POST', body: JSON.stringify({ id: u.id, disabled }) })
       .then(() => { toast(disabled ? 'User disabled' : 'User enabled'); onChanged(); close() })
@@ -56,6 +65,15 @@ function UserDetail({ id, onChanged, close }) {
       onClick={() => u.disabled ? setDisabled(false)
         : confirmSheet({ title: 'Disable ' + u.name + '?', message: 'They are signed out everywhere and can no longer sync or log in until re-enabled.', confirmText: 'Disable', danger: true, onConfirm: () => setDisabled(true) })}>
       {u.disabled ? 'Enable account' : 'Disable account'}</button>}
+    <h4 className="sec">Redefinir senha do aluno</h4>
+    <div className="dim small" style={{ marginBottom: 8, lineHeight: 1.5 }}>
+      Define uma senha nova para este aluno e encerra as sessões dele. Combine a senha fora do app e peça para ele trocar depois.
+    </div>
+    <PasswordField placeholder="Nova senha do aluno (mín. 8)" autoComplete="new-password" value={newPassword} onChange={e => setNewPassword(e.target.value)} />
+    <button className="btn" style={{ margin: '10px 0 4px' }} onClick={resetPassword}>Redefinir senha</button>
+    {resetCode && <div className="dim small" style={{ marginTop: 8, lineHeight: 1.6 }}>
+      Novo código de recuperação do aluno (aparece só agora, passe para ele guardar): <strong style={{ userSelect: 'all' }}>{resetCode}</strong>
+    </div>}
     <h4 className="sec">Workout history</h4>
     {d.workouts.length ? <div className="list" style={{ gap: 0 }}>
       {d.workouts.slice(0, 60).map(w => <div key={w.id} className="row between" style={{ padding: '9px 2px', borderBottom: '1px solid var(--sep)' }}>
@@ -92,6 +110,53 @@ function InvitesCard({ invites, reload }) {
   </div>
 }
 
+
+// Enviar treino pelo app: admin escolhe aluno + ficha/plano semanal dele,
+// revisa e envia. O treino fica pendente até o aluno aceitar no app dele.
+function SendWorkoutCard({ users }) {
+  const myState = useStore(s => s.S)
+  const toast = useUI(s => s.toast)
+  const [studentId, setStudentId] = useState('')
+  const [selection, setSelection] = useState('')
+  const [busy, setBusy] = useState(false)
+  const students = (users || []).filter(u => !u.disabled)
+  const student = students.find(u => u.id === studentId)
+  const delivery = selection ? buildWorkoutDelivery(myState, selection) : null
+  const send = async () => {
+    if (!student || !delivery) return
+    setBusy(true)
+    try {
+      await api('/api/admin/workout/send', { method: 'POST',
+        body: JSON.stringify({ studentId: student.id, name: delivery.name, plan: delivery.plan }) })
+      toast('Treino enviado para ' + student.name + '. Ele aceita no app dele.')
+      setSelection('')
+    } catch (e) { toast(e.message || 'Não foi possível enviar o treino.') }
+    finally { setBusy(false) }
+  }
+  return <div className="card" style={{ marginBottom: 12 }}>
+    <h2 style={{ margin: '0 0 6px' }}>Enviar treino para o aluno</h2>
+    <div className="small muted" style={{ marginBottom: 10 }}>
+      Escolha o aluno e um treino seu. Ele recebe o aviso no app dele e só entra no plano quando aceitar.</div>
+    <label className="small">Aluno</label>
+    <select className="input" value={studentId} onChange={e => setStudentId(e.target.value)} style={{ margin: '5px 0 10px' }}>
+      <option value="">Escolha o aluno…</option>
+      {students.map(u => <option key={u.id} value={u.id}>{u.name}{u.email ? ' (' + u.email + ')' : ''}</option>)}
+    </select>
+    <label className="small">Treino seu para enviar</label>
+    <select className="input" value={selection} onChange={e => setSelection(e.target.value)} style={{ margin: '5px 0 10px' }}>
+      <option value="">Escolha o treino…</option>
+      <option value="week">Meu plano semanal completo</option>
+      {(myState.routines || []).map(r => <option key={r.id} value={r.id}>{r.name} ({r.ex.length} ex.)</option>)}
+    </select>
+    {!(myState.routines || []).length && <div className="small dim" style={{ marginBottom: 8 }}>
+      Você ainda não tem fichas no seu plano para enviar.</div>}
+    {student && delivery && <div className="small" style={{ marginBottom: 10 }}>
+      <b>Revisar:</b> enviar <b>{delivery.name}</b> ({delivery.plan.routines.length} ficha(s)) para <b>{student.name}</b>.
+      Nada muda no plano dele até ele aceitar.</div>}
+    <Button block variant="primary" icon="check" disabled={busy || !student || !delivery} onClick={send}>
+      {busy ? 'Enviando…' : 'Enviar treino'}</Button>
+  </div>
+}
 
 function AIKeyCard() {
   const providers = [
@@ -152,7 +217,7 @@ function AIKeyCard() {
   }
   return <div className="card" style={{ marginBottom: 12 }}>
     <h2 style={{ margin: '0 0 6px' }}>Chaves de APIs de inteligência artificial</h2>
-    <div className="small muted" style={{ marginBottom: 12 }}>Somente administradores podem cadastrar chaves. Elas são criptografadas no servidor e nunca aparecem novamente na tela.</div>
+    <div className="small muted" style={{ marginBottom: 12 }}>Somente administradores podem cadastrar chaves. A chave fica guardada com segurança e nunca aparece novamente na tela.</div>
     <label className="small">Provedor de IA</label>
     <select className="input" value={provider} onChange={e => choose(e.target.value)} style={{ margin: '5px 0 10px' }}>
       {providers.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
@@ -217,6 +282,8 @@ export default function Admin() {
         <span className="tag acc">{dur(Date.now() - u.live.startedAt)}</span>
       </div>)}
     </div>}
+
+    <SendWorkoutCard users={users} />
 
     <AIKeyCard />
 

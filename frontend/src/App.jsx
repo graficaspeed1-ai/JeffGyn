@@ -25,6 +25,7 @@ import Library from './views/Library.jsx'
 import Settings from './views/Settings.jsx'
 import Admin from './views/Admin.jsx'
 import AdminStudentPlan from './views/AdminStudentPlan.jsx'
+import WorkoutInbox from './components/WorkoutInbox.jsx'
 
 bindUI(useUI)   // lets the shared controls open sheets without importing the store at module scope
 
@@ -66,6 +67,7 @@ function Shell() {
           re-mounts the boundary, so the tab bar is always a way out */}
       <div id="app" className="vfade" key={loc.pathname}>
         <ErrorBoundary>
+          {authed && <WorkoutInbox />}
           {!authed ? <Login /> : (
             <Routes>
               <Route path="/home" element={<Home />} />

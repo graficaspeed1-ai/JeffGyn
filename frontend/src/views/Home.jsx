@@ -9,6 +9,7 @@ import LineChart from '../components/LineChart.jsx'
 import Icon from '../components/Icon.jsx'
 import { Button } from '../components/ui.jsx'
 import { glyphOf } from '../lib/glyphs.js'
+import { needsTrainerWorkout } from '../lib/onboarding.js'
 
 // Home = what to do now + a quick glance. Deep charts & history live in Stats.
 export default function Home() {
@@ -74,7 +75,20 @@ export default function Home() {
       </div>
     </div>
 
-    {!S.routines.length && !S.active && (
+    {needsTrainerWorkout(user, S) ? (
+      <div className="card">
+        <div className="row" style={{ gap: 10, marginBottom: 6 }}>
+          <span className="lrow-i"><Icon name="clock" /></span>
+          <div className="big" style={{ fontSize: 22 }}>Aguardando seu treinador enviar seu treino</div>
+        </div>
+        <div className="muted small" style={{ marginBottom: 12 }}>
+          Você ainda não tem treino aqui. Quando seu treinador enviar, ele aparece nesta tela — não precisa fazer nada agora.
+          Quer começar por conta própria? Você pode montar o seu treino em Plano.
+        </div>
+        <Button variant="primary" icon="clipboard" onClick={() => nav('/plan')}>Montar meu treino em Plano</Button>
+        <div style={{ height: 8 }} /><Button icon="sparkles" onClick={loadStarterPlan}>Usar um treino pronto</Button>
+      </div>
+    ) : !S.routines.length && !S.active && (
       <div className="card">
         <div className="row" style={{ gap: 10, marginBottom: 6 }}>
           <span className="lrow-i"><Icon name="sparkles" /></span>

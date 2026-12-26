@@ -39,14 +39,24 @@ jobs:
           VITE_API_BASE: ${{ vars.VITE_API_BASE || 'https://jeffgyn.onrender.com' }}
         run: npm run build:mobile
 
-      - name: Compilar APK (debug, já assinado e instalável)
+      - name: Preparar keystore de assinatura fixa (secrets)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/jeffgyn-release.p12"
+
+      - name: Compilar APK (release, assinatura fixa)
         working-directory: frontend/android
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/jeffgyn-release.p12
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleRelease --no-daemon
 
       - name: Renomear APK
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk JeffGym.apk
+        run: cp android/app/build/outputs/apk/release/app-release.apk JeffGym.apk
 
       - uses: actions/upload-artifact@v4
         with:

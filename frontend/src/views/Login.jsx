@@ -2,18 +2,20 @@ import { useStore, hasData } from '../store/useStore.js'
 import { useUI } from '../store/useUI.js'
 import { api, requireUser, isServerUnavailable, registerLocalAccount, loginLocalAccount, hasLocalAccount } from '../lib/api.js'
 import { t } from '../lib/i18n.js'
+import { inviteField, inviteMissingMessage, inviteRejectedMessage } from '../lib/onboarding.js'
 import { useState, useEffect, useRef } from 'react'
 import Icon from '../components/Icon.jsx'
 import { Button, PasswordField } from '../components/ui.jsx'
 
-function RegisterSheet({ close }) {
+function RegisterSheet({ close, initialEmail = '' }) {
   const { setUser, pushState, pullState } = useStore()
   const [name, setName] = useState('')
-  const [email, setEmail] = useState('')
+  const [email, setEmail] = useState(initialEmail)
+  const [recoveryCode, setRecoveryCode] = useState('')
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
   const [code, setCode] = useState('')
-  const [inviteOnly, setInviteOnly] = useState(false)
+  const [inviteOnly, setInviteOnly] = useState(null) // null = ainda não sabemos se o código é obrigatório
   const [busy, setBusy] = useState(false)
   const nameRef = useRef(null); const emailRef = useRef(null)
   const passwordRef = useRef(null); const confirmRef = useRef(null); const codeRef = useRef(null)
@@ -27,10 +29,12 @@ function RegisterSheet({ close }) {
     // ficaria vazio mesmo com a tela preenchida.
     const name = (nameRef.current?.value ?? '').trim()
     const email = (emailRef.current?.value ?? '').trim().toLowerCase()
-    const password = passwordRef.current?.value ?? ''
-    const confirm = confirmRef.current?.value ?? ''
+    const password = (passwordRef.current?.value ?? '').normalize('NFC')
+    const confirm = (confirmRef.current?.value ?? '').normalize('NFC')
     const code = (codeRef.current?.value ?? '').trim().toUpperCase()
     if (password !== confirm) return useUI.getState().toast('As senhas não conferem.')
+    const missingInvite = inviteMissingMessage(inviteOnly, code)
+    if (missingInvite) return useUI.getState().toast(missingInvite)
     setBusy(true)
     try {
       // Conta online primeiro; requireUser garante user.name válido.
@@ -40,7 +44,7 @@ function RegisterSheet({ close }) {
       })
       const user = requireUser(result)
       setUser(user)
-      close()
+      if (result.recoveryCode) setRecoveryCode(result.recoveryCode)
       if (hasData(useStore.getState().S)) {
         await pushState()
         useUI.getState().toast('Cadastro criado! Seus dados deste dispositivo foram associados à conta.')
@@ -50,7 +54,8 @@ function RegisterSheet({ close }) {
       }
     } catch (e) {
       if (!isServerUnavailable(e)) {
-        useUI.getState().toast(e.message || 'Não foi possível criar a conta.')
+        if (e.code === 'account_not_found') { useUI.getState().toast(e.message); return }
+        useUI.getState().toast(inviteRejectedMessage(e) || e.message || 'Não foi possível criar a conta.')
         return
       }
       // Sem servidor: cria a conta local neste aparelho e entra.
@@ -58,18 +63,29 @@ function RegisterSheet({ close }) {
         const user = await registerLocalAccount({ name, email, password })
         setUser(user)
         close()
-        useUI.getState().toast('Servidor indisponível: conta local criada neste aparelho, ' + user.name + '. Seus dados ficam salvos aqui.')
+        useUI.getState().toast('Não conseguimos conectar agora, ' + user.name + ': sua conta foi criada só neste aparelho. Seu treino fica salvo aqui e seu treinador não vê.')
       } catch (localError) {
-        useUI.getState().toast(localError.message || 'Não foi possível criar a conta local.')
+        useUI.getState().toast(localError.message || 'Não foi possível criar sua conta neste aparelho.')
       }
     } finally { setBusy(false) }
   }
+
+  if (recoveryCode) return <>
+    <h3>guarde seu código de recuperação</h3>
+    <div className="muted small" style={{ marginBottom: 14, lineHeight: 1.6 }}>
+      Conta criada! Este código é a sua chave para trocar a senha se esquecer.
+      Ele aparece <strong>só agora</strong>: anote ou tire uma foto e guarde em lugar seguro. Não compartilhe com ninguém.
+    </div>
+    <div className="input" style={{ textAlign: 'center', fontWeight: 700, letterSpacing: 1, userSelect: 'all' }}>{recoveryCode}</div>
+    <div style={{ height: 14 }} />
+    <Button variant="primary" onClick={close}>Guardei, entrar no JeffGyn</Button>
+  </>
 
   return <>
     <h3>criar sua conta</h3>
     <div className="muted small" style={{ marginBottom: 14 }}>
       Cadastre seu nome, e-mail e uma senha. Você usará esses dados para entrar no JeffGyn.
-      Se o servidor estiver indisponível, a conta é criada localmente neste aparelho.
+      Com a conta criada, seu treino fica salvo nela e seu treinador consegue ver. Se a conexão falhar, a conta é criada só neste aparelho e seu treinador não vê seu treino.
     </div>
     <input ref={nameRef} className="input" name="name" placeholder="Nome completo" maxLength={40} autoComplete="name" value={name} onChange={e => setName(e.target.value)} />
     <div style={{ height: 10 }} />
@@ -78,13 +94,77 @@ function RegisterSheet({ close }) {
     <PasswordField inputRef={passwordRef} name="password" placeholder="Crie uma senha (mín. 8 caracteres)" autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} />
     <div style={{ height: 10 }} />
     <PasswordField inputRef={confirmRef} name="confirm-password" placeholder="Confirme a senha" autoComplete="new-password" value={confirm} onChange={e => setConfirm(e.target.value)} showLabel="Mostrar confirmação da senha" hideLabel="Ocultar confirmação da senha" />
-    {inviteOnly && <>
-      <div style={{ height: 10 }} />
-      <input ref={codeRef} className="input" placeholder="Código de convite" maxLength={40} autoCapitalize="characters" autoCorrect="off" spellCheck={false} value={code} onChange={e => setCode(e.target.value.toUpperCase())} />
-    </>}
+    <div style={{ height: 10 }} />
+    <input ref={codeRef} className="input" placeholder={inviteField(inviteOnly).placeholder} maxLength={40} autoCapitalize="characters" autoCorrect="off" spellCheck={false} value={code} onChange={e => setCode(e.target.value.toUpperCase())} />
+    <div className="dim small" style={{ marginTop: 6, lineHeight: 1.5 }}>{inviteField(inviteOnly).help}</div>
     <div style={{ height: 14 }} />
     <Button variant="primary" onClick={submit} disabled={busy}>{busy ? 'Criando conta…' : 'Criar minha conta'}</Button>
     <div className="dim small" style={{ marginTop: 12 }}>Use uma senha exclusiva e não compartilhe seus dados de acesso.</div>
+  </>
+}
+
+function RecoverSheet({ close, initialEmail = '' }) {
+  const { setUser, pullState } = useStore()
+  const [email, setEmail] = useState(initialEmail)
+  const [code, setCode] = useState('')
+  const [password, setPassword] = useState('')
+  const [confirm, setConfirm] = useState('')
+  const [newCode, setNewCode] = useState('')
+  const [busy, setBusy] = useState(false)
+  const emailRef = useRef(null); const codeRef = useRef(null)
+  const passwordRef = useRef(null); const confirmRef = useRef(null)
+
+  const submit = async () => {
+    if (busy) return
+    const email = (emailRef.current?.value ?? '').trim().toLowerCase()
+    const recoveryCode = (codeRef.current?.value ?? '').trim()
+    const password = (passwordRef.current?.value ?? '').normalize('NFC')
+    const confirm = (confirmRef.current?.value ?? '').normalize('NFC')
+    if (password !== confirm) return useUI.getState().toast('As senhas não conferem.')
+    setBusy(true)
+    try {
+      const result = await api('/api/auth/recover', {
+        method: 'POST',
+        body: JSON.stringify({ email, recoveryCode, newPassword: password })
+      })
+      const user = requireUser(result)
+      setUser(user)
+      await pullState()
+      if (result.recoveryCode) setNewCode(result.recoveryCode)
+      else close()
+    } catch (e) {
+      useUI.getState().toast(isServerUnavailable(e)
+        ? 'Não conseguimos conectar agora. Confira sua internet e tente de novo.'
+        : (e.message || 'Não foi possível redefinir a senha.'))
+    } finally { setBusy(false) }
+  }
+
+  if (newCode) return <>
+    <h3>senha trocada — guarde o código novo</h3>
+    <div className="muted small" style={{ marginBottom: 14, lineHeight: 1.6 }}>
+      Sua senha foi redefinida e as outras sessões foram encerradas. O código antigo não vale mais;
+      este é o novo, e ele aparece <strong>só agora</strong>:
+    </div>
+    <div className="input" style={{ textAlign: 'center', fontWeight: 700, letterSpacing: 1, userSelect: 'all' }}>{newCode}</div>
+    <div style={{ height: 14 }} />
+    <Button variant="primary" onClick={close}>Guardei, entrar no JeffGyn</Button>
+  </>
+
+  return <>
+    <h3>esqueci minha senha</h3>
+    <div className="muted small" style={{ marginBottom: 14, lineHeight: 1.6 }}>
+      Informe seu e-mail, o código de recuperação que você guardou no cadastro e uma senha nova.
+      Se não tiver o código, peça ao administrador para redefinir sua senha.
+    </div>
+    <input ref={emailRef} className="input" type="email" name="email" placeholder="E-mail" autoComplete="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={email} onChange={e => setEmail(e.target.value)} />
+    <div style={{ height: 10 }} />
+    <input ref={codeRef} className="input" placeholder="Código de recuperação" maxLength={40} autoCapitalize="characters" autoCorrect="off" spellCheck={false} value={code} onChange={e => setCode(e.target.value.toUpperCase())} />
+    <div style={{ height: 10 }} />
+    <PasswordField inputRef={passwordRef} name="new-password" placeholder="Nova senha (mín. 8 caracteres)" autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} />
+    <div style={{ height: 10 }} />
+    <PasswordField inputRef={confirmRef} name="confirm-new-password" placeholder="Confirme a nova senha" autoComplete="new-password" value={confirm} onChange={e => setConfirm(e.target.value)} showLabel="Mostrar confirmação da senha" hideLabel="Ocultar confirmação da senha" />
+    <div style={{ height: 14 }} />
+    <Button variant="primary" onClick={submit} disabled={busy}>{busy ? 'Redefinindo…' : 'Redefinir minha senha'}</Button>
   </>
 }
 
@@ -98,14 +178,14 @@ export default function Login() {
   const enterLocal = async (email, password) => {
     const user = await loginLocalAccount({ email, password })
     setUser(user)
-    useUI.getState().toast('Bem-vindo(a) de volta, ' + user.name + '! (conta local deste aparelho)')
+    useUI.getState().toast('Bem-vindo(a) de volta, ' + user.name + '! Seu treino está salvo só neste aparelho e seu treinador não vê.')
   }
 
   const signIn = async () => {
     if (busy) return
     // Valor real dos campos (autofill do Android pode não atualizar o estado).
     const email = (emailRef.current?.value ?? '').trim().toLowerCase()
-    const password = passwordRef.current?.value ?? ''
+    const password = (passwordRef.current?.value ?? '').normalize('NFC')
     setBusy(true)
     try {
       const result = await api('/api/auth/login', {
@@ -117,14 +197,26 @@ export default function Login() {
       await pullState()
       useUI.getState().toast('Bem-vindo(a) de volta, ' + user.name + '!')
     } catch (e) {
+      // Conta online inexistente (ex.: servidor reiniciou e apagou, ou e-mail
+      // trocado): oferece criar a conta já com o e-mail preenchido, em vez
+      // de dizer que a senha está errada.
+      if (e.code === 'account_not_found' && !hasLocalAccount(email)) {
+        useUI.getState().toast(e.message)
+        useUI.getState().openSheet(close => <RegisterSheet close={close} initialEmail={email} />)
+        return
+      }
       // Sem servidor (ou conta online inexistente) com conta local neste
       // aparelho: entra local em vez de mostrar erro técnico.
-      if (isServerUnavailable(e) || (e.status === 401 && hasLocalAccount(email))) {
+      if (isServerUnavailable(e) || (e.code === 'account_not_found' && hasLocalAccount(email))) {
         try {
           await enterLocal(email, password)
           return
         } catch (localError) {
-          useUI.getState().toast(isServerUnavailable(e) ? localError.message : (e.message || 'Não foi possível entrar.'))
+          // Distingue: servidor fora do ar + conta local recusando NÃO é
+          // "senha online incorreta" — dizer isso evita trocar a senha à toa.
+          useUI.getState().toast(isServerUnavailable(e)
+            ? 'Não conseguimos conectar e a senha não conferiu com a conta salva neste aparelho. Confira sua internet e tente de novo.'
+            : (e.message || 'Não foi possível entrar.'))
           return
         }
       }
@@ -148,11 +240,13 @@ export default function Login() {
       <div style={{ height: 14 }} />
       <Button variant="primary" icon="person" onClick={signIn} disabled={busy}>{busy ? 'Entrando…' : 'Entrar com e-mail e senha'}</Button>
       <div style={{ height: 10 }} />
-      <Button icon="sparkles" onClick={() => useUI.getState().openSheet(close => <RegisterSheet close={close} />)}>Criar conta de aluno</Button>
+      <Button icon="sparkles" onClick={() => useUI.getState().openSheet(close => <RegisterSheet close={close} initialEmail={(emailRef.current?.value ?? '').trim().toLowerCase()} />)}>Criar conta de aluno</Button>
+      <div style={{ height: 6 }} />
+      <button className="btn ghost" onClick={() => useUI.getState().openSheet(close => <RecoverSheet close={close} initialEmail={(emailRef.current?.value ?? '').trim().toLowerCase()} />)}>Esqueci minha senha</button>
       <div style={{ height: 10 }} />
       <div className="dim small" style={{ marginTop: 22, lineHeight: 1.5 }}>
         Acesse com seu e-mail e senha. Cada aluno tem seus próprios treinos.
-        Sem internet ou com o servidor fora do ar, você entra com a conta local deste aparelho.
+        Na sua conta, seu treino fica salvo e seu treinador consegue ver. Sem internet, você entra com a conta salva neste aparelho — nesse caso, seu treinador não vê seu treino.
       </div>
     </div>
   )

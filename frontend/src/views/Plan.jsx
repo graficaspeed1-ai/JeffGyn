@@ -11,13 +11,14 @@ import { exOr, exName } from '../lib/exercises.js'
 import { exLine } from '../lib/history.js'
 import { api } from '../lib/api.js'
 import { allExercises } from '../lib/exercises.js'
+import { defaultOpenIds, toggleOpenId, readStoredOpen, storeOpen } from '../lib/accordion.js'
 
 export default function Plan() {
   const nav = useNavigate()
   const S = useStore(s => s.S)
   const update = useStore(s => s.update)
   const [section, setSection] = useState('plan')
-  const [previewId, setPreviewId] = useState(null)
+  const [openIds, setOpenIds] = useState(() => defaultOpenIds(S.routines, S.week, new Date().getDay(), readStoredOpen('jeffgyn-plan-open')))
   const [aiInstructions, setAiInstructions] = useState('')
   const [aiDays, setAiDays] = useState([])
   const [aiLoading, setAiLoading] = useState(false)
@@ -33,7 +34,7 @@ export default function Plan() {
   const daysFor = id => [1, 2, 3, 4, 5, 6, 0]
     .filter(d => S.week[d] === id)
     .map(d => t(DAYN[d]))
-  const togglePreview = id => setPreviewId(current => current === id ? null : id)
+  const togglePreview = id => setOpenIds(current => { const next = toggleOpenId(current, id); storeOpen('jeffgyn-plan-open', next); return next })
   const weekDays = [{ id: 1, name: 'Segunda' }, { id: 2, name: 'Terça' }, { id: 3, name: 'Quarta' }, { id: 4, name: 'Quinta' }, { id: 5, name: 'Sexta' }, { id: 6, name: 'Sábado' }, { id: 0, name: 'Domingo' }]
   const generateWithAI = async () => {
     setAiLoading(true); setAiError(''); setAiDraft(null)
@@ -118,14 +119,14 @@ export default function Plan() {
       {!S.routines.length ? <div className="empty"><div className="ico"><Icon name="clipboard" /></div>Você ainda não tem treinos cadastrados.</div> :
         <div className="list">{S.routines.map(r => {
           const days = daysFor(r.id)
-          const opened = previewId === r.id
+          const opened = openIds.includes(r.id)
           return <div className="card" key={r.id} style={{ marginBottom: 10 }}>
-            <div className="row between" style={{ gap: 10 }}>
+            <div className="row between" style={{ gap: 10, cursor: 'pointer' }} onClick={() => togglePreview(r.id)} role="button" aria-expanded={opened} aria-label={(opened ? 'Minimizar ' : 'Expandir ') + r.name}>
               <div className="row" style={{ minWidth: 0, gap: 10 }}>
                 <span className="lrow-i"><Icon name={glyphOf(r.emoji)} /></span>
                 <div className="grow"><div className="tt">{r.name}</div><div className="ss">{r.ex.length} exercício(s){days.length ? ' · ' + days.join(', ') : ' · Sem dia definido'}</div></div>
               </div>
-              <button className="iconbtn" onClick={() => togglePreview(r.id)} aria-label={opened ? 'Fechar ficha' : 'Ver ficha'}><Icon name={opened ? 'chevronUp' : 'chevronDown'} /></button>
+              <Button size="sm" variant="tinted" icon={opened ? 'chevronUp' : 'chevronDown'} onClick={e => { e.stopPropagation(); togglePreview(r.id) }}>{opened ? 'Minimizar' : 'Expandir'}</Button>
             </div>
             {opened && <div style={{ marginTop: 14 }}>
               {r.ex.length ? r.ex.map((entry, index) => {
@@ -135,8 +136,9 @@ export default function Plan() {
                   <span className="tag">{entry.rest ?? S.restSec ?? 90}s descanso</span>
                 </div>
               }) : <div className="small dim">Esta ficha ainda não tem exercícios.</div>}
-              <div className="row" style={{ marginTop: 10 }}>
+              <div className="row" style={{ marginTop: 10, gap: 8 }}>
                 <Button size="sm" variant="tinted" icon="pencil" onClick={() => nav('/plan/r/' + r.id)}>Editar ficha</Button>
+                <Button size="sm" variant="tinted" icon="chevronUp" onClick={() => togglePreview(r.id)}>Minimizar</Button>
               </div>
             </div>}
           </div>

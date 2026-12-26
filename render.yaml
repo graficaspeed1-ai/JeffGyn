@@ -8,10 +8,10 @@
 # selecionar este repositório (graficaspeed1-ai/JeffGyn). Com o serviço
 # conectado ao GitHub, cada push na main faz deploy automático.
 #
-# ATENÇÃO (dados): no plano free o disco é efêmero — contas e dados em
-# DATA_DIR somem a cada redeploy/reinício. Para uso real, suba para um
-# plano pago (starter) e descomente o bloco disk abaixo, ou migre o
-# banco para um serviço externo. Sem isso, o online serve para teste.
+# ATENÇÃO (dados): no plano free o disco é efêmero. Com SUPABASE_URL +
+# SUPABASE_SERVICE_ROLE_KEY + SESSION_SECRET configurados (ver
+# api/PERSISTENCIA-E-LOGIN.md), contas/dados/sessões sobrevivem a
+# redeploy. Sem isso, contas somem a cada reinício.
 services:
   - type: web
     name: jeffgyn
@@ -25,8 +25,20 @@ services:
         value: production
       - key: DATA_DIR
         value: /data
-    - key: ADMIN_EMAILS
-      value: jsafera1@yahoo.com.br
+      # Dono do JeffGyn: esse e-mail sempre entra como administrador,
+      # mesmo depois de redeploy apagar as contas (disco efêmero).
+      - key: ADMIN_EMAILS
+        value: jsafera1@gmail.com,jsafera1@yahoo.com.br
+      # Segredo de sessão estável entre redeploys (gerado uma vez pelo
+      # Render). Trocar desloga todo mundo e invalida chaves de IA salvas.
+      - key: SESSION_SECRET
+        generateValue: true
+      # Persistência externa (Supabase separado do JeffGyn). Preencher no
+      # painel ANTES do deploy; ver api/PERSISTENCIA-E-LOGIN.md.
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
     # disk:
     #   name: jeffgyn-data
     #   mountPath: /data

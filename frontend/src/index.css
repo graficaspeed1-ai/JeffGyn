@@ -48,8 +48,20 @@
   --acc-soft: color-mix(in srgb, var(--acc) 16%, transparent);
   --acc-line: color-mix(in srgb, var(--acc) 38%, transparent);
 
-  /* geometry */
-  --r-sm:8px; --r:12px; --r-lg:16px; --r-xl:22px; --r-card:14px;
+  /* geometry — nested (concentric) radii: inner = outer − spacing between the
+     edges, so the two corner arcs share a centre and the gap stays even around
+     the corner. Outer surfaces are sized from that rule, not the other way:
+       card 24 − pad 16 = 8    sheet 26 − pad 18 = 8    centre 28 − pad 20 = 8
+       sect 22 − row pad 14 = 8 (row icon)   item 20 − pad 12 = 8 (thumb/icon)
+       superset card 24 − pad 14 = 10 (media/stepper)  timer 22 − pad 14 = 8
+     Standalone controls keep --r (12); the same control inside a panel drops
+     to --r-nested (8) via the contextual block before the desktop section.
+     Already concentric and left alone: segmented 9−2=7, switch pill−2=knob,
+     flush rows/media clipped by an overflow:hidden parent, pills and circles
+     (chip/tag/toast/icon buttons), whose shape is the point. */
+  --r-sm:8px; --r:12px; --r-lg:16px; --r-xl:22px;
+  --r-card:24px; --r-sect:22px; --r-item:20px; --r-tile:18px; --r-sheet:26px;
+  --r-nested:8px;
   --pad:16px;
   --icon-stroke:1.7;
 
@@ -211,7 +223,7 @@ h4.sec{
   font-size:13px;font-weight:400;color:var(--label-2);
   letter-spacing:-.004em;padding:0 4px 7px;display:block;
 }
-.sect-b{background:var(--surface);border-radius:var(--r-card);overflow:hidden}
+.sect-b{background:var(--surface);border-radius:var(--r-sect);overflow:hidden}
 .sect-f{font-size:13px;color:var(--label-2);padding:7px 4px 0;line-height:1.38}
 
 .lrow{
@@ -226,7 +238,7 @@ h4.sec{
 .lrow:has(.lrow-i)+.lrow:has(.lrow-i)::before{left:55px}
 .lrow.tap:active{background:var(--surface-2)}
 .lrow-i{
-  width:29px;height:29px;border-radius:7px;flex:none;font-size:18px;
+  width:29px;height:29px;border-radius:var(--r-nested);flex:none;font-size:18px;
   display:flex;align-items:center;justify-content:center;
   background:var(--tint,var(--acc));color:#fff;
 }
@@ -320,7 +332,7 @@ h4.sec{
 /* ------------------------------------------------------------ week strip -- */
 .week{display:flex;justify-content:space-between;gap:4px}
 .wday{
-  flex:1;text-align:center;padding:8px 2px 9px;border-radius:10px;
+  flex:1;text-align:center;padding:8px 2px 9px;border-radius:var(--r-nested);
   background:none;border:none;transition:background var(--fast);
 }
 .wday .lbl{font-size:11px;color:var(--label-3);font-weight:500;text-transform:uppercase;letter-spacing:.03em}
@@ -340,11 +352,11 @@ h4.sec{
 .list{display:flex;flex-direction:column;gap:8px}
 .item{
   display:flex;align-items:center;gap:12px;background:var(--surface);
-  border-radius:var(--r-card);padding:10px 12px;min-height:60px;
+  border-radius:var(--r-item);padding:10px 12px;min-height:60px;
   transition:background var(--fast);text-align:left;width:100%;
 }
 .item:active{background:var(--surface-2)}
-.thumb{width:50px;height:50px;border-radius:9px;object-fit:cover;background:#fff;flex:none}
+.thumb{width:50px;height:50px;border-radius:var(--r-nested);object-fit:cover;background:#fff;flex:none}
 .thumb-x{
   display:flex;align-items:center;justify-content:center;font-size:21px;
   background:var(--surface-2);color:var(--label-2);
@@ -545,6 +557,16 @@ h4.sec{
    at 180px you had to scroll a full screen between two exercises done back-to-back */
 .exmedia.compact img{height:120px}
 .exmedia.mini img{height:84px}
+/* 3D exercise player (lazy chunk, opened from the Animação / Ver em 3D tabs) */
+.ex3d{margin-bottom:12px}
+.ex3d-stage{position:relative;border-radius:var(--r-lg);overflow:hidden;background:#fff;height:320px}
+.ex3d-stage canvas{width:100%;height:100%;display:block;touch-action:none}
+.ex3d-msg{position:absolute;inset:0;display:flex;flex-direction:column;gap:10px;align-items:center;justify-content:center;color:#555;font-size:14px;text-align:center;padding:16px}
+.ex3d-tag{position:absolute;top:9px;left:9px;background:rgba(0,0,0,.45);color:#fff;border-radius:99px;padding:5px 11px;font-size:12px;font-weight:500;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+.ex3d-tag.approx{background:rgba(146,90,0,.75)}
+.ex3d-controls{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.ex3d-controls .chip{display:inline-flex;align-items:center;gap:4px}
+.ex3d-tabs{display:flex;gap:6px;margin:-4px 0 12px}
 
 .sethead{
   display:flex;align-items:center;gap:8px;padding:0 0 6px;
@@ -612,7 +634,7 @@ h4.sec{
      clock hard to pick out mid-set. The blur stays, so it still sits above the page. */
   background:color-mix(in srgb,var(--surface) 97%,transparent);
   backdrop-filter:saturate(180%) blur(24px);-webkit-backdrop-filter:saturate(180%) blur(24px);
-  border-radius:var(--r-lg);padding:12px 14px;
+  border-radius:var(--r-xl);padding:12px 14px;
   display:flex;align-items:center;gap:12px;
   box-shadow:0 12px 34px -8px rgba(0,0,0,.55);
   animation:slideup var(--med) var(--ease);
@@ -649,7 +671,7 @@ h4.sec{
 }
 .sheet{
   position:absolute;left:0;right:0;bottom:0;background:var(--bg-el);
-  border-radius:var(--r-xl) var(--r-xl) 0 0;
+  border-radius:var(--r-sheet) var(--r-sheet) 0 0;
   padding:8px 18px calc(20px + var(--sab));
   max-height:90vh;overflow-y:auto;-webkit-overflow-scrolling:touch;
   animation:sheetup .34s var(--ease);
@@ -661,7 +683,7 @@ h4.sec{
 .sheet h3{font-size:20px;font-weight:600;letter-spacing:-.021em;margin-bottom:14px}
 .center{
   position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
-  width:min(84vw,300px);background:var(--bg-el);border-radius:var(--r-lg);padding:20px;
+  width:min(84vw,300px);background:var(--bg-el);border-radius:28px;padding:20px;
   box-shadow:0 20px 60px -12px rgba(0,0,0,.5);
   animation:pop .28s var(--ease);
 }
@@ -673,7 +695,7 @@ h4.sec{
    tabular columns you can read straight down, and the words take whatever is left. Built out
    of the same grouped-list parts as the rest of the app (surface fill, inset hairlines) rather
    than a real <table>, so it inherits the card look and wraps properly on a narrow phone. */
-.efftbl{background:var(--surface);border-radius:var(--r-lg);overflow:hidden;margin:14px 0 12px}
+.efftbl{background:var(--surface);border-radius:var(--r-nested);overflow:hidden;margin:14px 0 12px}
 .efftbl .r{display:flex;align-items:center;gap:10px;padding:10px 14px;position:relative}
 .efftbl .r+.r::before{
   content:'';position:absolute;left:14px;right:0;top:0;height:var(--hair);background:var(--sep);
@@ -697,7 +719,7 @@ h4.sec{
 /* --- glyph picker (replaces the emoji grid) --- */
 .glyph-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:9px}
 .glyph-cell{
-  aspect-ratio:1;border-radius:13px;background:var(--surface);
+  aspect-ratio:1;border-radius:var(--r-nested);background:var(--surface);
   display:flex;align-items:center;justify-content:center;font-size:24px;
   color:var(--label);transition:background var(--fast),color var(--fast),transform var(--fast);
 }
@@ -797,7 +819,7 @@ h4.sec{
 
 /* --- stat tiles --- */
 .tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
-.tile{background:var(--surface);border-radius:var(--r-card);padding:14px}
+.tile{background:var(--surface);border-radius:var(--r-tile);padding:14px}
 .tile .l{
   color:var(--label-2);font-size:13px;font-weight:400;letter-spacing:-.004em;
   text-transform:none;display:flex;align-items:center;gap:5px;
@@ -840,7 +862,7 @@ h4.sec{
 .cal-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:5px;margin-top:10px}
 .cal-h{text-align:center;font-size:11px;color:var(--label-3);font-weight:500;text-transform:uppercase;padding:2px 0}
 .cal-d{
-  aspect-ratio:1;border-radius:10px;background:var(--surface);
+  aspect-ratio:1;border-radius:var(--r-nested);background:var(--surface);
   display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
   font-weight:400;font-size:15px;color:var(--label);transition:background var(--fast);
 }
@@ -868,7 +890,7 @@ h4.sec{
 .ss-label .icn{font-size:13px}
 .item.in-ss{box-shadow:inset 3px 0 0 var(--acc)}
 .ss-card{
-  border-radius:var(--r-lg);padding:14px;
+  border-radius:var(--r-card);padding:14px;
   background:var(--surface);box-shadow:inset 0 0 0 1.5px var(--acc-line);
 }
 .ss-hd{
@@ -881,7 +903,7 @@ h4.sec{
 /* --- home: today's session row --- */
 .today-row{
   display:flex;align-items:center;justify-content:space-between;gap:10px;
-  margin-top:12px;padding:12px 14px;border-radius:var(--r);background:var(--surface-2);
+  margin-top:12px;padding:12px 14px;border-radius:var(--r-nested);background:var(--surface-2);
   transition:background var(--fast);width:100%;text-align:left;
 }
 .today-row:active{background:var(--surface-3)}
@@ -890,6 +912,23 @@ h4.sec{
   font-weight:500;font-size:17px;line-height:1.25;text-transform:capitalize;
   letter-spacing:-.012em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px;
 }
+
+/* ------------------------------------------- nested radii (concentric) -- */
+/* A control/panel inside a padded surface: outer radius − that surface's
+   padding (see tokens). Covers buttons, inputs/selects (incl. PasswordField
+   and the admin cards), steppers, segmented tracks, media and panels nested
+   in panels. .btn.sm is already 8 everywhere, so it needs no rule here. */
+.card .btn,.card .field,.card .input,.card .exnote,.card .stp,.card .seg,
+.card .exmedia,.card .sect-b,.card .item,.card .tile,.card .card,
+.sheet .btn,.sheet .field,.sheet .input,.sheet .exnote,.sheet .stp,.sheet .seg,
+.sheet .exmedia,.sheet .sect-b,.sheet .item,.sheet .tile,.sheet .card,
+.center .btn,.center .field,.center .input,
+.sect-b .seg,.sect-b .field,.sect-b .input,
+#timer .btn{border-radius:var(--r-nested)}
+/* segmented thumb: track 8 − its 2px padding */
+.card .seg-sel,.sheet .seg-sel,.sect-b .seg-sel{border-radius:6px}
+/* superset card pads 14, so its media and inner set card sit at 24 − 14 */
+.ss-card .exmedia,.ss-card .card{border-radius:10px}
 
 /* --------------------------------------------------- desktop (≥1000px) --- */
 .cols{display:block}
@@ -908,7 +947,7 @@ h4.sec{
     padding:7px 10px 9px;box-shadow:0 12px 40px -10px rgba(0,0,0,.5);
   }
   #tabbar button.start{margin-top:-26px}
-  .sheet{left:50%;right:auto;margin-left:-320px;width:640px;border-radius:var(--r-xl) var(--r-xl) 0 0}
+  .sheet{left:50%;right:auto;margin-left:-320px;width:640px;border-radius:var(--r-sheet) var(--r-sheet) 0 0}
   .center{width:340px}
   #timer{left:50%;right:auto;margin-left:-260px;width:520px;bottom:112px}
   /* 520px fits the clock, the bar and all three controls on one line again */

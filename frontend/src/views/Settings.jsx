@@ -5,6 +5,7 @@ import { useUI } from '../store/useUI.js'
 import { ACCENTS, todayISO, localTZ } from '../lib/format.js'
 import { effortOf } from '../lib/history.js'
 import { api, IS_ANDROID } from '../lib/api.js'
+import { accountWhereText } from '../lib/onboarding.js'
 import { pushSupported, enablePush, disablePush, sendTestPush } from '../lib/push.js'
 import { wakeLockSupported } from '../lib/wakelock.js'
 import { t, LANGS, INSTR_LANGS } from '../lib/i18n.js'
@@ -82,7 +83,7 @@ export default function Settings() {
   }
   const signOutEverywhere = () => confirmSheet({
     title: t('Sign out everywhere?'),
-    message: t('Signs this profile out on every device, including this one. Seu acesso continua protegido — entre novamente quando quiser.'),
+    message: 'Você sai da sua conta em todos os aparelhos, incluindo este. Seu treino continua guardado na conta — entre novamente quando quiser.',
     confirmText: t('Sign out everywhere'), danger: true,
     onConfirm: async () => {
       try { await signOutAll(); nav('/home'); toast(t('Signed out on all devices')) }
@@ -99,11 +100,18 @@ export default function Settings() {
     {/* ---------- account (demo and mobile builds have nothing to sign in to) ---------- */}
     <Section title={MOBILE ? t('Your data') : DEMO ? t('Demo') : t('Account')}>
       {MOBILE ? <>
+        {user && !user.local
+          ? <Row icon="personCircle" iconTint="var(--grey)" title={user.name} subtitle={(user.email ? user.email + ' · ' : '') + accountWhereText(user)} />
+          : <Row icon="lock" iconTint="var(--acc)" title="Seu treino fica só neste aparelho" subtitle={accountWhereText(user)} />}
         {user?.admin && !user.local && <Row icon="wrench" iconTint="var(--indigo)" title="Administrar alunos e treinos" subtitle="Editar fichas e plano semanal de cada aluno" accessory="chevron" onClick={() => nav('/admin')} />}
-        {user && !user.local && <Row icon="lock" iconTint="var(--grey)" title="Trocar senha" subtitle={user.email || 'Conta online'} accessory="chevron" onClick={() => useUI.getState().openSheet(close => <ChangePasswordSheet close={close} />)} />}
+        {user && !user.local && <Row icon="lock" iconTint="var(--grey)" title="Trocar senha" subtitle={user.email || 'Sua conta'} accessory="chevron" onClick={() => useUI.getState().openSheet(close => <ChangePasswordSheet close={close} />)} />}
         <Row icon="lock" iconTint="var(--acc)" title={t('All data stays on this phone')} subtitle={t('Faça backups regularmente usando a opção Exportar abaixo.')} />
         <Row icon="rocket" iconTint="var(--indigo)" title={t('Self-host openGym')} subtitle={t('Acesso seguro e sincronização entre seus dispositivos.')} accessory="chevron"
           onClick={() => window.open(REPO, '_blank', 'noopener')} />
+        {(!user || user.local) && <Row icon="rocket" iconTint="var(--indigo)" title="Entrar na sua conta" subtitle="Para seu treino ficar salvo na conta, seu treinador conseguir ver e você entrar de outro aparelho." accessory="chevron"
+          onClick={() => confirmSheet({ title: 'Entrar na sua conta?', message: 'Você sai da conta salva neste aparelho e vai para a tela de login. Seu treino NÃO é apagado: continua guardado aqui e passa para a conta que entrar — aí seu treinador consegue ver.', confirmText: 'Ir para o login', onConfirm: async () => { await signOut(); nav('/home') } })} />}
+        {user && <Row icon="signOut" iconTint="var(--red)" title="Sair" subtitle={user.local ? 'Sai sem apagar o treino salvo neste aparelho.' : 'Guarda seu treino na sua conta e sai neste aparelho.'} danger
+          onClick={() => confirmSheet({ title: 'Sair?', message: user.local ? 'Seu treino continua guardado só neste aparelho e seu treinador não vê. Depois você pode entrar na sua conta.' : 'Seu treino fica guardado na sua conta e é apagado deste aparelho. Entrando de novo, ele volta.', confirmText: 'Sair', danger: true, onConfirm: async () => { await signOut(); nav('/home') } })} />}
       </> : DEMO ? <>
         <Row icon="sparkles" iconTint="var(--acc)" title={t('You’re in the demo')} subtitle={t('Example data, stored only in this browser — change anything you like.')} />
         <Row icon="reset" iconTint="var(--blue)" title={t('Reset demo data')} accessory="chevron"
@@ -111,10 +119,10 @@ export default function Settings() {
         <Row icon="rocket" iconTint="var(--indigo)" title={t('Self-host openGym')} subtitle={t('Passkey sign-in, sync across your devices, your own data.')} accessory="chevron"
           onClick={() => window.open(REPO, '_blank', 'noopener')} />
       </> : user ? <>
-        <Row icon="personCircle" iconTint="var(--grey)" title={user.name} subtitle={t('Conta conectada — seus dados são sincronizados com este perfil.')} />
+        <Row icon="personCircle" iconTint="var(--grey)" title={user.name} subtitle={(user.email ? user.email + ' · ' : '') + accountWhereText(user)} />
         {user.admin && <Row icon="wrench" iconTint="var(--indigo)" title={t('Admin dashboard')} accessory="chevron" onClick={() => nav('/admin')} />}
         {!user.local && <Row icon="lock" iconTint="var(--grey)" title="Trocar senha" accessory="chevron" onClick={() => useUI.getState().openSheet(close => <ChangePasswordSheet close={close} />)} />}
-        <Row icon="signOut" iconTint="var(--red)" title={t('Sign out')} danger onClick={() => confirmSheet({ title: t('Sign out?'), message: t('Your data is synced to your profile first, then cleared from this device.'), confirmText: t('Sign out'), danger: true, onConfirm: () => { signOut(); nav('/home') } })} />
+        <Row icon="signOut" iconTint="var(--red)" title={t('Sign out')} danger onClick={() => confirmSheet({ title: t('Sign out?'), message: user.local ? 'Seu treino continua guardado só neste aparelho e seu treinador não vê. Depois você pode entrar na sua conta.' : 'Seu treino fica guardado na sua conta e é apagado deste aparelho. Entrando de novo, ele volta.', confirmText: t('Sign out'), danger: true, onConfirm: () => { signOut(); nav('/home') } })} />
         <Row icon="shield" iconTint="var(--red)" title={t('Sign out everywhere')} subtitle={t('Ends this profile’s sessions on all your devices.')} danger onClick={signOutEverywhere} />
       </> : (
         <Row icon="lock" iconTint="var(--grey)" title="Entre com e-mail e senha para acessar sua conta." />
@@ -180,7 +188,7 @@ export default function Settings() {
     {(user || MOBILE) && <NotificationsCard S={S} update={update} toast={toast} />}
 
     {/* ---------- appearance ---------- */}
-    <Section title={t('Appearance')} footer={DEMO || MOBILE ? undefined : t('synced with your profile')}>
+    <Section title={t('Appearance')} footer={DEMO || MOBILE ? undefined : user && !user.local ? 'Suas escolhas ficam salvas na sua conta.' : 'Suas escolhas ficam salvas neste aparelho.'}>
       <Row icon="moon" iconTint="var(--indigo)" title={t('Theme')}>
         <Segmented
           className="seg-inline"
@@ -228,7 +236,7 @@ export default function Settings() {
     {!MOBILE && <Section title={t('Tip')}>
       <Row icon="lightbulb" iconTint="var(--yellow)"
         title={IS_ANDROID ? t('In Chrome: ⋮ menu → Add to Home screen') : t('In Safari: Share → Add to Home Screen')}
-        subtitle={t('to install openGym as a full-screen app.') + ' ' + (user ? t('Your data syncs with your profile — sign in anywhere to see it.') : t('Seus dados ficam neste dispositivo — exporte uma cópia de segurança regularmente.'))} />
+        subtitle={t('to install openGym as a full-screen app.') + ' ' + (user && !user.local ? 'Seu treino fica salvo na sua conta e seu treinador consegue ver — entre em outro aparelho para ver tudo igual.' : 'Seu treino fica só neste aparelho e seu treinador não vê — exporte uma cópia de segurança de vez em quando.')} />
     </Section>}
 
     <div className="dim small" style={{ textAlign: 'center', marginTop: 4, lineHeight: 1.6 }}>
