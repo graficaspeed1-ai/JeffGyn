@@ -110,6 +110,8 @@ db.subs = db.subs || [];
 db.invites = db.invites || [];
 db.workoutDeliveries = Array.isArray(db.workoutDeliveries) ? db.workoutDeliveries : [];
 db.settings = db.settings || {}; db.settings.aiKeys = db.settings.aiKeys || {}; db.settings.aiModels = db.settings.aiModels || {};
+db.billing = (db.billing && typeof db.billing === 'object' && !Array.isArray(db.billing)) ? db.billing : {};
+db.anamnesis = (db.anamnesis && typeof db.anamnesis === 'object' && !Array.isArray(db.anamnesis)) ? db.anamnesis : {};
 const isAdmin = user => !!user && (user.admin === true || ADMIN_UIDS.includes(user.id)
   || (!!user.email && ADMIN_EMAILS.includes(String(user.email).trim().toLowerCase())));
 const SETTINGS_KEY = crypto.createHash('sha256').update(SECRET).digest();
@@ -246,6 +248,51 @@ function applyDeliveryToState(S, plan) {
   delete S.active;
   S._ts = Math.max(Date.now(), (+S._ts || 0) + 1);
   return added.length;
+}
+
+
+/* ---------- mensalidades + anamnese (26/12/2026) ----------
+   Guardados no mesmo db (jeffgyn_kv no Supabase + espelho local), sem tocar
+   em contas/treinos existentes. Mensalidade: por aluno, valor + dia de
+   vencimento + pagamentos por mês (YYYY-MM). Status é calculado: pago,
+   pendente ou atrasado (passou do vencimento e não marcou pago). */
+const monthKeyOk = m => /^\d{4}-(0[1-9]|1[0-2])$/.test(String(m || ''));
+const currentMonth = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
+function billingStatus(b, month, today = new Date()) {
+  if (!b) return null;
+  const pay = b.payments?.[month];
+  if (pay?.status === 'paid') return 'paid';
+  const [y, m] = month.split('-').map(Number);
+  const lastDay = new Date(y, m, 0).getDate();
+  const due = new Date(y, m - 1, Math.min(b.dueDay || 10, lastDay), 23, 59, 59);
+  return today > due ? 'overdue' : 'pending';
+}
+function publicBilling(studentId, month = currentMonth()) {
+  const b = db.billing[studentId];
+  if (!b) return null;
+  const history = Object.keys(b.payments || {}).sort().reverse().slice(0, 24)
+    .map(mk => ({ month: mk, status: billingStatus(b, mk), amountCents: b.payments[mk]?.amountCents ?? b.amountCents, paidAt: b.payments[mk]?.paidAt || null }));
+  return {
+    amountCents: b.amountCents, dueDay: b.dueDay, whatsapp: b.whatsapp || '',
+    month, status: billingStatus(b, month),
+    paidAt: b.payments?.[month]?.paidAt || null, history
+  };
+}
+function sanitizeAnamnesis(body) {
+  const days = (Array.isArray(body.days) ? body.days : []).map(x => cleanStr(x, 20)).filter(Boolean).slice(0, 7);
+  const num = (v, lo, hi) => { const n = Number(String(v ?? '').replace(',', '.')); return Number.isFinite(n) && n >= lo && n <= hi ? n : null; };
+  return {
+    goal: cleanStr(body.goal, 200),
+    injuries: cleanStr(body.injuries, 1000),
+    medications: cleanStr(body.medications, 1000),
+    conditions: cleanStr(body.conditions, 1000),
+    experience: cleanStr(body.experience, 60),
+    days,
+    weightKg: num(body.weightKg, 25, 350),
+    heightCm: num(body.heightCm, 100, 250),
+    notes: cleanStr(body.notes, 1000),
+    updatedAt: new Date().toISOString()
+  };
 }
 
 /* ---------- push notifications (Web Push / VAPID) ---------- */
@@ -985,6 +1032,77 @@ const routes = {
     json(res, 200, { ok: true, status: 'accepted', added, ts: S._ts });
   },
 
+
+  /* ---------- mensalidade e anamnese do aluno logado ---------- */
+  'GET /api/me/billing': async (req, res) => {
+    const user = readSession(req);
+    if (!user) return json(res, 401, { error: 'not signed in', code: 'session_invalid' });
+    json(res, 200, { billing: publicBilling(user.id) });
+  },
+  'GET /api/me/anamnesis': async (req, res) => {
+    const user = readSession(req);
+    if (!user) return json(res, 401, { error: 'not signed in', code: 'session_invalid' });
+    json(res, 200, { anamnesis: db.anamnesis[user.id] || null });
+  },
+  'PUT /api/me/anamnesis': async (req, res) => {
+    const user = readSession(req);
+    if (!user) return json(res, 401, { error: 'not signed in', code: 'session_invalid' });
+    const body = await readBody(req);
+    db.anamnesis[user.id] = sanitizeAnamnesis(body);
+    saveDb();
+    json(res, 200, { ok: true, anamnesis: db.anamnesis[user.id] });
+  },
+
+  /* ---------- mensalidades (admin/personal) ---------- */
+  'GET /api/admin/billing': async (req, res) => {
+    if (!requireAdmin(req, res)) return;
+    const q = new URL(req.url, 'http://x').searchParams.get('month');
+    const month = monthKeyOk(q) ? q : currentMonth();
+    let expectedCents = 0, receivedCents = 0;
+    const students = db.users.filter(u => !isAdmin(u)).map(u => {
+      const b = publicBilling(u.id, month);
+      if (b && !u.disabled) {
+        expectedCents += b.amountCents;
+        if (b.status === 'paid') receivedCents += b.amountCents;
+      }
+      return { id: u.id, name: u.name, email: u.email || null, disabled: !!u.disabled,
+        billing: b, anamnesisFilled: !!db.anamnesis[u.id] };
+    });
+    json(res, 200, { month, students, totals: { expectedCents, receivedCents, pendingCents: expectedCents - receivedCents } });
+  },
+  'PUT /api/admin/billing': async (req, res) => {
+    if (!requireAdmin(req, res)) return;
+    const body = await readBody(req);
+    const student = db.users.find(x => x.id === body.studentId);
+    if (!student) return json(res, 404, { error: 'Aluno não encontrado.' });
+    const amountRaw = String(body.amount ?? '').trim(); const amount = Number(amountRaw.includes(',') ? amountRaw.replace(/\./g, '').replace(',', '.') : amountRaw);
+    const amountCents = body.amountCents !== undefined ? Math.round(Number(body.amountCents)) : Math.round(amount * 100);
+    if (!Number.isFinite(amountCents) || amountCents < 0 || amountCents > 10000000)
+      return json(res, 400, { error: 'Informe um valor de mensalidade válido.' });
+    const dueDay = Math.round(clampNum(body.dueDay, 1, 31, 10));
+    const whatsapp = String(body.whatsapp || '').replace(/\D/g, '').slice(0, 15);
+    if (whatsapp && whatsapp.length < 10) return json(res, 400, { error: 'WhatsApp incompleto: informe DDD + número.' });
+    const prev = db.billing[student.id] || { payments: {} };
+    db.billing[student.id] = { ...prev, amountCents, dueDay, whatsapp, payments: prev.payments || {} };
+    saveDb();
+    json(res, 200, { ok: true, billing: publicBilling(student.id) });
+  },
+  'POST /api/admin/billing/payment': async (req, res) => {
+    if (!requireAdmin(req, res)) return;
+    const body = await readBody(req);
+    const student = db.users.find(x => x.id === body.studentId);
+    if (!student) return json(res, 404, { error: 'Aluno não encontrado.' });
+    const b = db.billing[student.id];
+    if (!b) return json(res, 400, { error: 'Cadastre a mensalidade deste aluno primeiro.' });
+    const month = monthKeyOk(body.month) ? body.month : currentMonth();
+    b.payments = b.payments || {};
+    if (body.status === 'paid') b.payments[month] = { status: 'paid', amountCents: b.amountCents, paidAt: new Date().toISOString() };
+    else if (body.status === 'pending') delete b.payments[month];
+    else return json(res, 400, { error: 'Status inválido.' });
+    saveDb();
+    json(res, 200, { ok: true, billing: publicBilling(student.id, month) });
+  },
+
   /* ---------- admin dashboard ---------- */
   // One row per user, cheap enough for a personal instance (reads each state file once).
   'GET /api/admin/users': async (req, res) => {
@@ -1020,6 +1138,8 @@ const routes = {
       lastSync: S._ts || null,
       routines: (S.routines || []).map(r => ({ id: r.id, name: r.name, emoji: r.emoji, count: (r.ex || []).length })),
       bodyweight: S.bodyweight || [],
+      anamnesis: db.anamnesis[u.id] || null,
+      billing: publicBilling(u.id),
       workouts: (S.workouts || []).slice().reverse()   // newest first for display
     });
   },
@@ -1210,6 +1330,8 @@ async function hydrateFromRemote() {
           db.subs = db.subs || []; db.invites = db.invites || [];
           db.workoutDeliveries = Array.isArray(db.workoutDeliveries) ? db.workoutDeliveries : [];
           db.settings = db.settings || {}; db.settings.aiKeys = db.settings.aiKeys || {}; db.settings.aiModels = db.settings.aiModels || {};
+db.billing = (db.billing && typeof db.billing === 'object' && !Array.isArray(db.billing)) ? db.billing : {};
+db.anamnesis = (db.anamnesis && typeof db.anamnesis === 'object' && !Array.isArray(db.anamnesis)) ? db.anamnesis : {};
           atomicWrite(dbFile, JSON.stringify(db, null, 2)); restored++;
         }
       } else if (row.key.startsWith('state:') && row.value && typeof row.value === 'object') {

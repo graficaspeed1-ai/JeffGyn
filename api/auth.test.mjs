@@ -126,6 +126,33 @@ test('admin can reset a student password; student cannot', async () => {
   assert.equal(login.status, 200);
 });
 
+
+test('mensalidade e anamnese: admin cadastra, aluno vê e responde', async () => {
+  const owner = await call('POST', '/api/auth/login', { email: 'jsafera1@gmail.com', password: 'senha-dono-123' });
+  const oc = { Cookie: owner.cookie.split(';')[0] };
+  const put = await call('PUT', '/api/admin/billing', { studentId, amount: '120,00', dueDay: 10, whatsapp: '27 99999-8888' }, oc);
+  assert.equal(put.status, 200);
+  assert.equal(put.data.billing.amountCents, 12000);
+  const student = await call('POST', '/api/auth/login', { email: 'aluno@example.com', password: 'senha-do-admin-1' });
+  const sc = { Cookie: student.cookie.split(';')[0] };
+  const mine = await call('GET', '/api/me/billing', undefined, sc);
+  assert.equal(mine.data.billing.amountCents, 12000);
+  assert.ok(['pending', 'overdue'].includes(mine.data.billing.status));
+  const denied = await call('PUT', '/api/admin/billing', { studentId, amount: '1,00', dueDay: 1 }, sc);
+  assert.equal(denied.status, 403);
+  const pay = await call('POST', '/api/admin/billing/payment', { studentId, status: 'paid' }, oc);
+  assert.equal(pay.data.billing.status, 'paid');
+  const list = await call('GET', '/api/admin/billing', undefined, oc);
+  assert.equal(list.data.totals.receivedCents, 12000);
+  const ana = await call('PUT', '/api/me/anamnesis',
+    { goal: 'perder peso', injuries: 'joelho', days: ['Segunda', 'Quarta'], weightKg: '80,5', heightCm: 169 }, sc);
+  assert.equal(ana.status, 200);
+  assert.equal(ana.data.anamnesis.weightKg, 80.5);
+  const detail = await call('GET', '/api/admin/user?id=' + studentId, undefined, oc);
+  assert.equal(detail.data.anamnesis.goal, 'perder peso');
+  assert.equal(detail.data.billing.status, 'paid');
+});
+
 test('accounts survive a wiped DATA_DIR via remote persistence + stable secret', async () => {
   const owner = await call('POST', '/api/auth/login', { email: 'jsafera1@yahoo.com.br', password: 'senha-dono-123' });
   const cookie = owner.cookie.split(';')[0];
