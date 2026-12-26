@@ -9,6 +9,7 @@ import { confirmSheet } from '../sheets.jsx'
 import Icon from '../components/Icon.jsx'
 import { Button, PasswordField } from '../components/ui.jsx'
 import { buildWorkoutDelivery } from '../lib/workoutDelivery.js'
+import { fmtBRL, monthLabel, statusLabel, statusColor, chargeText, whatsappLink, shiftMonth, thisMonth } from '../lib/billing.js'
 
 // Admin-only operator dashboard (owner passkey + admin flag; guarded again server-side).
 // Deliberately English-only — it isn't part of the translated end-user surface, so it stays
@@ -74,6 +75,22 @@ function UserDetail({ id, onChanged, close }) {
     {resetCode && <div className="dim small" style={{ marginTop: 8, lineHeight: 1.6 }}>
       Novo código de recuperação do aluno (aparece só agora, passe para ele guardar): <strong style={{ userSelect: 'all' }}>{resetCode}</strong>
     </div>}
+
+    <h4 className="sec">Mensalidade</h4>
+    {d.billing ? <div className="small">{fmtBRL(d.billing.amountCents)} · vence dia {d.billing.dueDay} · <b style={{ color: statusColor(d.billing.status) }}>{statusLabel(d.billing.status)}</b> em <span style={{ textTransform: 'capitalize' }}>{monthLabel(d.billing.month)}</span></div>
+      : <div className="small muted">Sem mensalidade cadastrada — cadastre no cartão Mensalidades.</div>}
+    <h4 className="sec">Anamnese</h4>
+    {d.anamnesis ? <div className="small" style={{ lineHeight: 1.7 }}>
+      {d.anamnesis.goal && <div><b>Objetivo:</b> {d.anamnesis.goal}</div>}
+      {d.anamnesis.injuries && <div><b>Lesões/dores:</b> {d.anamnesis.injuries}</div>}
+      {d.anamnesis.conditions && <div><b>Condições de saúde:</b> {d.anamnesis.conditions}</div>}
+      {d.anamnesis.medications && <div><b>Medicamentos:</b> {d.anamnesis.medications}</div>}
+      {d.anamnesis.experience && <div><b>Experiência:</b> {d.anamnesis.experience}</div>}
+      {d.anamnesis.days?.length > 0 && <div><b>Dias disponíveis:</b> {d.anamnesis.days.join(', ')}</div>}
+      {(d.anamnesis.weightKg || d.anamnesis.heightCm) && <div><b>Peso/altura:</b> {d.anamnesis.weightKg ? d.anamnesis.weightKg + ' kg' : '—'} · {d.anamnesis.heightCm ? d.anamnesis.heightCm + ' cm' : '—'}</div>}
+      {d.anamnesis.notes && <div><b>Observações:</b> {d.anamnesis.notes}</div>}
+      <div className="muted">Atualizada em {new Date(d.anamnesis.updatedAt).toLocaleDateString('pt-BR')} · não substitui avaliação médica.</div>
+    </div> : <div className="small muted">Aluno ainda não respondeu a anamnese (em Ajustes → Minha mensalidade e anamnese, no app dele).</div>}
     <h4 className="sec">Workout history</h4>
     {d.workouts.length ? <div className="list" style={{ gap: 0 }}>
       {d.workouts.slice(0, 60).map(w => <div key={w.id} className="row between" style={{ padding: '9px 2px', borderBottom: '1px solid var(--sep)' }}>
@@ -155,6 +172,100 @@ function SendWorkoutCard({ users }) {
       Nada muda no plano dele até ele aceitar.</div>}
     <Button block variant="primary" icon="check" disabled={busy || !student || !delivery} onClick={send}>
       {busy ? 'Enviando…' : 'Enviar treino'}</Button>
+  </div>
+}
+
+
+// Mensalidades: valor/vencimento por aluno, marcar pago, totais do mês e
+// cobrança pelo WhatsApp (abre o wa.me com texto pronto; nada é enviado
+// sozinho — quem aperta enviar é o personal). Sem número, copia o texto.
+function BillingCard() {
+  const toast = useUI(s => s.toast)
+  const [month, setMonth] = useState(thisMonth())
+  const [data, setData] = useState(null)
+  const [editing, setEditing] = useState('')
+  const [amount, setAmount] = useState('')
+  const [dueDay, setDueDay] = useState('10')
+  const [whats, setWhats] = useState('')
+  const load = m => api('/api/admin/billing?month=' + m).then(setData).catch(e => toast(e.message))
+  useEffect(() => { load(month) }, [month])
+  const openEdit = st => {
+    setEditing(st.id)
+    setAmount(st.billing ? String(st.billing.amountCents / 100).replace('.', ',') : '')
+    setDueDay(String(st.billing?.dueDay || 10))
+    setWhats(st.billing?.whatsapp || '')
+  }
+  const save = async st => {
+    try {
+      await api('/api/admin/billing', { method: 'PUT',
+        body: JSON.stringify({ studentId: st.id, amount, dueDay: Number(dueDay), whatsapp: whats }) })
+      toast('Mensalidade de ' + st.name + ' salva.'); setEditing(''); load(month)
+    } catch (e) { toast(e.message || 'Não foi possível salvar.') }
+  }
+  const togglePaid = async st => {
+    try {
+      await api('/api/admin/billing/payment', { method: 'POST',
+        body: JSON.stringify({ studentId: st.id, month, status: st.billing.status === 'paid' ? 'pending' : 'paid' }) })
+      load(month)
+    } catch (e) { toast(e.message || 'Não foi possível marcar.') }
+  }
+  const charge = st => {
+    const text = chargeText({ studentName: st.name, amountCents: st.billing.amountCents, dueDay: st.billing.dueDay, month })
+    const link = whatsappLink(st.billing.whatsapp, text)
+    if (link) window.open(link, '_blank', 'noopener')
+    else { navigator.clipboard?.writeText(text).catch(() => {}); toast('Sem WhatsApp cadastrado: texto de cobrança copiado.') }
+  }
+  return <div className="card" style={{ marginBottom: 12 }}>
+    <div className="row between">
+      <h2 style={{ margin: 0 }}>Mensalidades</h2>
+      <div className="row" style={{ gap: 6, alignItems: 'center' }}>
+        <button className="iconbtn" style={{ width: 30, height: 30 }} onClick={() => setMonth(shiftMonth(month, -1))} aria-label="Mês anterior"><Icon name="chevronLeft" /></button>
+        <span className="small" style={{ textTransform: 'capitalize', fontWeight: 600 }}>{monthLabel(month)}</span>
+        <button className="iconbtn" style={{ width: 30, height: 30, transform: 'scaleX(-1)' }} onClick={() => setMonth(shiftMonth(month, 1))} aria-label="Próximo mês"><Icon name="chevronLeft" /></button>
+      </div>
+    </div>
+    {data && <div className="tiles" style={{ margin: '12px 0', textAlign: 'left' }}>
+      <div className="tile"><div className="l">A receber</div><div className="v" style={{ fontSize: '1rem' }}>{fmtBRL(data.totals.expectedCents)}</div></div>
+      <div className="tile"><div className="l">Recebido</div><div className="v" style={{ fontSize: '1rem', color: 'var(--green)' }}>{fmtBRL(data.totals.receivedCents)}</div></div>
+      <div className="tile"><div className="l">Falta</div><div className="v" style={{ fontSize: '1rem' }}>{fmtBRL(data.totals.pendingCents)}</div></div>
+    </div>}
+    {!data && <div className="small muted">Carregando…</div>}
+    {data && !data.students.length && <div className="small muted">Nenhum aluno cadastrado ainda.</div>}
+    {(data?.students || []).map(st => <div key={st.id} style={{ padding: '10px 2px', borderBottom: '1px solid var(--sep)', opacity: st.disabled ? .55 : 1 }}>
+      <div className="row between" style={{ gap: 8, flexWrap: 'wrap' }}>
+        <div style={{ minWidth: 0 }}>
+          <div className="small" style={{ fontWeight: 600 }}>{st.name}
+            {!st.anamnesisFilled && <span className="tag" style={{ marginLeft: 6 }}>sem anamnese</span>}</div>
+          <div className="dim" style={{ fontSize: '.75rem' }}>
+            {st.billing ? fmtBRL(st.billing.amountCents) + ' · vence dia ' + st.billing.dueDay + ' · ' : 'sem mensalidade · '}
+            {st.billing && <b style={{ color: statusColor(st.billing.status) }}>{statusLabel(st.billing.status)}</b>}
+          </div>
+        </div>
+        <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+          {st.billing && <Button size="sm" variant={st.billing.status === 'paid' ? 'tinted' : 'primary'} onClick={() => togglePaid(st)}>
+            {st.billing.status === 'paid' ? 'Desmarcar pago' : 'Marcar pago'}</Button>}
+          {st.billing && st.billing.status !== 'paid' && <Button size="sm" variant="tinted" onClick={() => charge(st)}>Cobrar no WhatsApp</Button>}
+          <Button size="sm" variant="tinted" onClick={() => editing === st.id ? setEditing('') : openEdit(st)}>
+            {st.billing ? 'Editar' : 'Cadastrar'}</Button>
+        </div>
+      </div>
+      {editing === st.id && <div style={{ marginTop: 10 }}>
+        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+          <label className="small" style={{ flex: '1 1 110px' }}>Valor (R$)
+            <input className="input" inputMode="decimal" placeholder="Ex.: 120,00" value={amount}
+              onChange={e => setAmount(e.target.value)} style={{ marginTop: 5 }} /></label>
+          <label className="small" style={{ flex: '0 1 90px' }}>Vence dia
+            <input className="input" inputMode="numeric" type="number" min="1" max="31" value={dueDay}
+              onChange={e => setDueDay(e.target.value)} style={{ marginTop: 5 }} /></label>
+          <label className="small" style={{ flex: '1 1 150px' }}>WhatsApp (DDD + número)
+            <input className="input" inputMode="tel" placeholder="Ex.: 27 99999-8888" value={whats}
+              onChange={e => setWhats(e.target.value)} style={{ marginTop: 5 }} /></label>
+        </div>
+        <Button size="sm" variant="primary" style={{ marginTop: 10 }} onClick={() => save(st)}>Salvar mensalidade</Button>
+      </div>}
+      {st.billing?.history?.length > 0 && <div className="dim" style={{ fontSize: '.72rem', marginTop: 6 }}>
+        Histórico: {st.billing.history.slice(0, 6).map(h => monthLabel(h.month) + ' ' + statusLabel(h.status).toLowerCase()).join(' · ')}</div>}
+    </div>)}
   </div>
 }
 
@@ -284,6 +395,8 @@ export default function Admin() {
     </div>}
 
     <SendWorkoutCard users={users} />
+
+    <BillingCard />
 
     <AIKeyCard />
 

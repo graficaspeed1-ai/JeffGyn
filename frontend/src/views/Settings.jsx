@@ -103,6 +103,7 @@ export default function Settings() {
         {user && !user.local
           ? <Row icon="personCircle" iconTint="var(--grey)" title={user.name} subtitle={(user.email ? user.email + ' · ' : '') + accountWhereText(user)} />
           : <Row icon="lock" iconTint="var(--acc)" title="Seu treino fica só neste aparelho" subtitle={accountWhereText(user)} />}
+        {user && !user.local && <Row icon="personCircle" iconTint="var(--teal)" title="Minha mensalidade e anamnese" subtitle="Valor, vencimento, status e suas informações de saúde" accessory="chevron" onClick={() => nav('/minha-conta')} />}
         {user?.admin && !user.local && <Row icon="wrench" iconTint="var(--indigo)" title="Administrar alunos e treinos" subtitle="Editar fichas e plano semanal de cada aluno" accessory="chevron" onClick={() => nav('/admin')} />}
         {user && !user.local && <Row icon="lock" iconTint="var(--grey)" title="Trocar senha" subtitle={user.email || 'Sua conta'} accessory="chevron" onClick={() => useUI.getState().openSheet(close => <ChangePasswordSheet close={close} />)} />}
         <Row icon="lock" iconTint="var(--acc)" title={t('All data stays on this phone')} subtitle={t('Faça backups regularmente usando a opção Exportar abaixo.')} />
@@ -121,6 +122,7 @@ export default function Settings() {
       </> : user ? <>
         <Row icon="personCircle" iconTint="var(--grey)" title={user.name} subtitle={(user.email ? user.email + ' · ' : '') + accountWhereText(user)} />
         {user.admin && <Row icon="wrench" iconTint="var(--indigo)" title={t('Admin dashboard')} accessory="chevron" onClick={() => nav('/admin')} />}
+        {!user.local && <Row icon="personCircle" iconTint="var(--teal)" title="Minha mensalidade e anamnese" subtitle="Valor, vencimento, status e suas informações de saúde" accessory="chevron" onClick={() => nav('/minha-conta')} />}
         {!user.local && <Row icon="lock" iconTint="var(--grey)" title="Trocar senha" accessory="chevron" onClick={() => useUI.getState().openSheet(close => <ChangePasswordSheet close={close} />)} />}
         <Row icon="signOut" iconTint="var(--red)" title={t('Sign out')} danger onClick={() => confirmSheet({ title: t('Sign out?'), message: user.local ? 'Seu treino continua guardado só neste aparelho e seu treinador não vê. Depois você pode entrar na sua conta.' : 'Seu treino fica guardado na sua conta e é apagado deste aparelho. Entrando de novo, ele volta.', confirmText: t('Sign out'), danger: true, onConfirm: () => { signOut(); nav('/home') } })} />
         <Row icon="shield" iconTint="var(--red)" title={t('Sign out everywhere')} subtitle={t('Ends this profile’s sessions on all your devices.')} danger onClick={signOutEverywhere} />
