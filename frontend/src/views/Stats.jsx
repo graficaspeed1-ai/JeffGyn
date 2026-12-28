@@ -18,6 +18,7 @@ import {
 } from '../lib/effort.js'
 import { Button, Segmented, SelectRow } from '../components/ui.jsx'
 import { calcMacros, formulaTexto, OBJETIVOS } from '../lib/macros.js'
+import { relacaoCinturaAltura, taxaMetabolicaBasal, umRepMax, gastoCaminhada, ATIVIDADES } from '../lib/contas.js'
 import { useUI } from '../store/useUI.js'
 
 // Calculadora de calorias/macros pelo peso (lib/macros.js): ganho de massa,
@@ -72,6 +73,96 @@ function MacrosCard({ S }) {
     </> : <div className="muted small" style={{ marginTop: 10 }}>Informe um peso entre 30 e 250 kg para calcular.</div>}
     <div className="small dim" style={{ marginTop: 8 }}>
       Estimativa inicial — ajuste pela balança e pelo espelho em 2–3 semanas. Não substitui nutricionista.
+    </div>
+  </div>
+}
+
+// As "4 contas de quem treina" (lib/contas.js): cintura/altura, TMB de
+// Mifflin-St Jeor, 1RM de Epley e gasto na caminhada. Peso/altura/idade vêm
+// do perfil e da última pesagem; salvar grava idade/altura/peso de volta no
+// perfil (campos que já existem). Cintura e sexo não têm campo no perfil,
+// então ficam só na tela, sem persistência nova.
+function ContasCard({ S }) {
+  const update = useStore(s => s.update)
+  const bwKg = S.bodyweight.length
+    ? Number((S.bodyweight[S.bodyweight.length - 1].w / (S.unit === 'lb' ? 2.20462 : 1)).toFixed(1))
+    : null
+  const [peso, setPeso] = useState(() => S.macroGoal?.pesoKg ?? S.profile?.weightKg ?? bwKg ?? '')
+  const [altura, setAltura] = useState(() => S.profile?.heightCm ?? '')
+  const [idade, setIdade] = useState(() => S.profile?.age ?? '')
+  const [cintura, setCintura] = useState('')
+  const [sexo, setSexo] = useState('homem')
+  const [atividade, setAtividade] = useState('moderado')
+  const [carga, setCarga] = useState('')
+  const [reps, setReps] = useState('')
+  const [distancia, setDistancia] = useState('')
+
+  const rca = relacaoCinturaAltura(cintura, altura)
+  const tmb = taxaMetabolicaBasal(peso, altura, idade, sexo, atividade)
+  const rm = umRepMax(carga, reps)
+  const gasto = gastoCaminhada(peso, distancia)
+  const campo = (label, value, set, ph, w = 90) => <label className="small dim" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+    {label}
+    <input className="input" type="number" inputMode="decimal" placeholder={ph}
+      style={{ width: w }} value={value} onChange={e => set(e.target.value)} />
+  </label>
+  const linha = (nome, valor, formula) => <div className="mrow">
+    <span className="nm">{nome}</span>
+    <span className="small dim">{formula}</span>
+    <span className="v"><b>{valor}</b></span>
+  </div>
+
+  return <div className="card">
+    <h2>Contas de quem treina <span className="dim" style={{ textTransform: 'none', letterSpacing: 0 }}>· cintura, metabolismo, 1RM e caminhada</span></h2>
+    <div className="row" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+      {campo('Peso (kg)', peso, setPeso, 'Ex.: 80')}
+      {campo('Altura (cm)', altura, setAltura, 'Ex.: 169')}
+      {campo('Idade', idade, setIdade, 'Ex.: 51', 70)}
+      {campo('Cintura (cm)', cintura, setCintura, 'Ex.: 85')}
+      <Button size="sm" variant="tinted" onClick={() => {
+        update(s => {
+          s.profile = { ...(s.profile || {}),
+            age: idade === '' ? s.profile?.age ?? null : Number(idade),
+            heightCm: altura === '' ? s.profile?.heightCm ?? null : Number(altura),
+            weightKg: peso === '' ? s.profile?.weightKg ?? null : Number(peso) }
+        })
+        useUI.getState().toast('Perfil atualizado')
+      }}>Salvar no perfil</Button>
+    </div>
+
+    <div style={{ marginTop: 10 }}>
+      {linha('Relação cintura/altura',
+        rca ? rca.valor.toFixed(2).replace('.', ',') + (rca.ideal ? ' · dentro do ideal' : ' · atenção') : '—',
+        'cintura ÷ altura · ideal abaixo de 0,50')}
+    </div>
+
+    <div className="row" style={{ gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
+      <Segmented value={sexo} onChange={setSexo}
+        options={[{ value: 'homem', label: 'Homem' }, { value: 'mulher', label: 'Mulher' }]} />
+      <Segmented value={atividade} onChange={setAtividade}
+        options={ATIVIDADES.map(a => ({ value: a.value, label: a.label }))} />
+    </div>
+    <div style={{ marginTop: 6 }}>
+      {linha('Taxa metabólica basal', tmb ? fmtNum(tmb.tmb) + ' kcal/dia' : '—',
+        'Mifflin-St Jeor · gasto parado')}
+      {linha('Gasto total estimado', tmb ? fmtNum(tmb.total) + ' kcal/dia' : '—',
+        'TMB × ' + String(tmb?.fator ?? '').replace('.', ','))}
+    </div>
+
+    <div className="row" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'flex-end', marginTop: 12 }}>
+      {campo('Carga (kg)', carga, setCarga, 'Ex.: 70')}
+      {campo('Repetições', reps, setReps, 'Ex.: 12', 90)}
+      {campo('Distância (km)', distancia, setDistancia, 'Ex.: 5')}
+    </div>
+    <div style={{ marginTop: 6 }}>
+      {linha('1RM estimado', rm ? fmtNum(rm.rm) + ' kg' : '—',
+        rm ? 'Epley · 90% = ' + fmtNum(rm.p90) + ' kg · 80% = ' + fmtNum(rm.p80) + ' kg' : 'Epley · até 12 reps')}
+      {linha('Gasto na caminhada/corrida', gasto !== null ? fmtNum(gasto) + ' kcal' : '—',
+        'peso × distância × 0,5')}
+    </div>
+
+    <div className="small dim" style={{ marginTop: 8 }}>
+      Estimativas por fórmula — não substituem avaliação individual.
     </div>
   </div>
 }
@@ -269,6 +360,8 @@ export default function Stats() {
     </div>
 
     <MacrosCard S={S} />
+
+    <ContasCard S={S} />
 
     {S.workouts.length > 0 && <MuscleBalance S={S} />}
     {anyEffort && <EffortCard S={S} />}
