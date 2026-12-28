@@ -10,7 +10,7 @@ import { confirmSheet } from '../sheets.jsx'
 import Icon from '../components/Icon.jsx'
 import { Button } from '../components/ui.jsx'
 import { glyphOf, DEFAULT_GLYPH } from '../lib/glyphs.js'
-import { defaultOpenIds, toggleOpenId, readStoredOpen, storeOpen } from '../lib/accordion.js'
+import { defaultOpenIds, toggleOpenId, readStoredOpen, storeOpen, openAllIds, closeAllIds, routineSets } from '../lib/accordion.js'
 
 // Admin-only: administrar o treino de um aluno (fichas + plano semanal).
 // Salva direto no estado sincronizado do aluno (PUT /api/admin/user/plan);
@@ -187,9 +187,17 @@ export default function AdminStudentPlan() {
       </div>)}
     </div>
 
-    <div className="row between" style={{ marginBottom: 10 }}>
+    <div className="row between" style={{ marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
       <h4 className="sec" style={{ margin: 0 }}>Fichas de treino</h4>
-      <Button size="sm" variant="tinted" icon="plus" onClick={addRoutine}>Nova ficha</Button>
+      <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+        {routines.length > 1 && <>
+          <Button size="sm" variant="tinted" icon="chevronUp" disabled={!openIds.length}
+            onClick={() => setOpen(closeAllIds())}>Minimizar todas</Button>
+          <Button size="sm" variant="tinted" icon="chevronDown" disabled={openIds.length >= routines.length}
+            onClick={() => setOpen(openAllIds(routines))}>Expandir todas</Button>
+        </>}
+        <Button size="sm" variant="tinted" icon="plus" onClick={addRoutine}>Nova ficha</Button>
+      </div>
     </div>
 
     {!routines.length && <div className="empty">Este aluno ainda não tem fichas. Crie uma, copie um treino seu ou gere com IA.</div>}
@@ -199,10 +207,12 @@ export default function AdminStudentPlan() {
         <span className="lrow-i"><Icon name={glyphOf(r.emoji)} /></span>
         <input className="input" style={{ flex: 1, fontWeight: 600, minWidth: 0 }} value={r.name} maxLength={60}
           onChange={e => editRoutine(r.id, x => { x.name = e.target.value; return x })} />
-        <Button size="sm" variant="tinted" icon={opened ? 'chevronUp' : 'chevronDown'} onClick={() => toggleOpen(r.id)} aria-expanded={opened}>{opened ? 'Minimizar' : 'Expandir'}</Button>
+        <Button size="sm" variant="tinted" icon={opened ? 'chevronUp' : 'chevronDown'} onClick={() => toggleOpen(r.id)}
+          aria-expanded={opened} aria-label={(opened ? 'Minimizar ' : 'Expandir ') + r.name}
+          style={{ flexShrink: 0, minHeight: 40 }}>{opened ? 'Minimizar' : 'Expandir'}</Button>
       </div>
-      <div className="small dim" style={{ margin: '6px 0 4px', cursor: 'pointer' }} onClick={() => toggleOpen(r.id)}>
-        {r.ex.length} exercício(s){DAYS.filter(d => week[d.id] === r.id).length ? ' · ' + DAYS.filter(d => week[d.id] === r.id).map(d => d.name).join(', ') : ' · sem dia definido'}{opened ? '' : ' · toque para abrir'}
+      <div className="small dim" style={{ margin: '6px 0 4px', cursor: 'pointer', padding: '4px 0' }} onClick={() => toggleOpen(r.id)}>
+        {r.ex.length} exercício(s) · {routineSets(r)} série(s){DAYS.filter(d => week[d.id] === r.id).length ? ' · ' + DAYS.filter(d => week[d.id] === r.id).map(d => d.name).join(', ') : ' · sem dia definido'}{opened ? '' : ' · toque para abrir'}
       </div>
       {opened && <>
 
