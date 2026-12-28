@@ -88,7 +88,9 @@ function Shell() {
         </ErrorBoundary>
       </div>
       {authed && <><TabBar onStart={startFlow} /><RestTimer /></>}
-      <Modals />
+      {/* Sheets fora de boundary derrubavam o app inteiro (tela branca) se o
+          conteúdo lançasse no render; contido aqui, sobra a tela de recarregar. */}
+      <ErrorBoundary><Modals /></ErrorBoundary>
       <Toast />
     </>
   )
