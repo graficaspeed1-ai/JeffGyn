@@ -27,13 +27,16 @@ const dur = ms => { const m = Math.max(0, Math.floor(ms / 60000)); return m < 60
 
 function UserDetail({ id, onChanged, close }) {
   const [d, setD] = useState(null)
+  const [newPassword, setNewPassword] = useState('')
+  const [resetCode, setResetCode] = useState('')
   const nav = useNavigate()
   const toast = useUI(s => s.toast)
   useEffect(() => { api('/api/admin/user?id=' + encodeURIComponent(id)).then(setD).catch(e => toast(e.message)) }, [id])
+  // Hooks acima do retorno antecipado: useState depois do `if (!d)` fazia o
+  // React lançar "rendered more hooks" quando os dados chegavam — e como a
+  // sheet vive fora do ErrorBoundary, o app inteiro ia para a tela branca.
   if (!d) return <div className="muted small">Loading…</div>
   const u = d.user
-  const [newPassword, setNewPassword] = useState('')
-  const [resetCode, setResetCode] = useState('')
   const resetPassword = () => {
     if (newPassword.length < 8) return toast('A nova senha precisa ter pelo menos 8 caracteres.')
     api('/api/admin/user/reset-password', { method: 'POST', body: JSON.stringify({ id: u.id, newPassword }) })
