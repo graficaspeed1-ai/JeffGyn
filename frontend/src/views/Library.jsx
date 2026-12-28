@@ -16,7 +16,9 @@ export default function Library() {
   const [eq, setEq] = useState('')
   const [shown, setShown] = useState(40)
   const ql = q.toLowerCase().trim()
-  const base = allExercises(S).filter(e => (!bp || e.bp === bp) && (!ql || exName(e).toLowerCase().includes(ql) || e.n.toLowerCase().includes(ql) || (t(e.tg || e.bp)).toLowerCase().includes(ql) || (t(e.eq)).toLowerCase().includes(ql) || (e.desc || '').toLowerCase().includes(ql)))
+    // 'glutes' is a target muscle, not a body part in the dataset (glute work sits
+    // under bp 'upper legs'), so its chip filters on tg instead of bp.
+    const base = allExercises(S).filter(e => (!bp || (bp === 'glutes' ? e.tg === 'glutes' : e.bp === bp)) && (!ql || exName(e).toLowerCase().includes(ql) || e.n.toLowerCase().includes(ql) || (t(e.tg || e.bp)).toLowerCase().includes(ql) || (t(e.eq)).toLowerCase().includes(ql) || (e.desc || '').toLowerCase().includes(ql)))
   const eqOpts = equipmentOf(base)
   // Drop the equipment filter if the search narrowed it away, so you never hit a dead end.
   const eqOn = eqOpts.includes(eq) ? eq : ''
@@ -28,7 +30,7 @@ export default function Library() {
       <input className="input" placeholder={t('Search…')} value={q} onChange={e => { setQ(e.target.value); setShown(40) }} /></div>
     <div className="chips" style={{ marginBottom: eqOpts.length > 1 ? 8 : 12 }}>
       <button className={'chip nocap' + (!bp ? ' on' : '')} onClick={() => { setBp(''); setEq(''); setShown(40) }}>{t('All')}</button>
-      {BODYPARTS.map(b => <button key={b} className={'chip' + (bp === b ? ' on' : '')} onClick={() => { setBp(b); setEq(''); setShown(40) }}>{t(b)}</button>)}
+      {[...BODYPARTS, 'glutes'].map(b => <button key={b} className={'chip' + (bp === b ? ' on' : '')} onClick={() => { setBp(b); setEq(''); setShown(40) }}>{t(b)}</button>)}
     </div>
     {eqOpts.length > 1 && <div className="chips" style={{ marginBottom: 12 }}>
       <button className={'chip nocap' + (!eqOn ? ' on' : '')} onClick={() => { setEq(''); setShown(40) }}>{t('Any equipment')}</button>
