@@ -19,13 +19,20 @@ const RP_ID = process.env.RP_ID || PUBLIC_HOST;
 const ORIGIN = process.env.ORIGIN || (PUBLIC_HOST === 'localhost' ? 'http://localhost:8080' : 'https://' + PUBLIC_HOST);
 const RP_NAME = process.env.RP_NAME || 'Meu JeffGyn';
 // Admin dashboard (issue): admins are matched by uid or by owner e-mail (ADMIN_EMAILS);
-// INVITE_ONLY gates new signups behind a code the admin generates. Both default off so a
-// fresh self-hosted instance stays open. ADMIN_EMAILS survives ephemeral-disk redeploys:
+// INVITE_ONLY gates new signups behind a code the admin generates; it defaults
+// ON when an owner is configured (see below), off for a fresh self-host. ADMIN_EMAILS survives ephemeral-disk redeploys:
 // the owner re-registers/logs in with that e-mail and is admin again, even if another
 // account was created first after the wipe.
 const ADMIN_UIDS = (process.env.ADMIN_UIDS || '').split(',').map(s => s.trim()).filter(Boolean);
 const ADMIN_EMAILS = (process.env.ADMIN_EMAILS || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
-const INVITE_ONLY = /^(1|true|yes|on)$/i.test(process.env.INVITE_ONLY || '');
+// Invite-only is ON by default whenever an owner is configured (ADMIN_EMAILS/
+// ADMIN_UIDS): a public instance must not let strangers create accounts (and
+// burn the owner's AI key). Explicit INVITE_ONLY=0/false/no/off opens signup
+// again (self-host). Owner e-mails are exempt at registration so the owner can
+// always re-register after a wipe, before any admin exists to issue invites.
+const INVITE_ONLY = process.env.INVITE_ONLY === undefined
+  ? (ADMIN_EMAILS.length > 0 || ADMIN_UIDS.length > 0)
+  : !/^(0|false|no|off)$/i.test(process.env.INVITE_ONLY);
 // 90 days keeps someone who trains a few times a week permanently signed in without a stolen
 // cookie staying good for a year. Overridable because a family instance and one on the open
 // internet don't want the same number. Only affects cookies minted from now on — the expiry is
@@ -60,6 +67,16 @@ const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
 const REMOTE = !!(SUPABASE_URL && SUPABASE_KEY);
 const remoteQueue = new Map(); // key -> value (latest wins)
 let remoteTimer = null, remoteFlushing = false;
+// Honest persistence status for /api/health: what is still queued, when the
+// last remote write was CONFIRMED, and the last failure (status only, never
+// secrets or response bodies).
+const remoteStatus = { lastOkAt: null, lastError: null, lastErrorAt: null };
+let remoteWaiters = [];
+function notifyRemoteWaiters() {
+  if (remoteQueue.size || remoteFlushing) return;
+  const waiters = remoteWaiters; remoteWaiters = [];
+  for (const resolve of waiters) resolve(true);
+}
 async function remoteFetch(pathname, opts = {}) {
   const r = await fetch(SUPABASE_URL + '/rest/v1/' + pathname, {
     ...opts,
@@ -77,20 +94,47 @@ function queueRemote(key, value) {
   remoteTimer.unref?.();
 }
 async function flushRemote() {
-  if (!REMOTE || remoteFlushing || !remoteQueue.size) return;
+  if (!REMOTE || remoteFlushing) return;
   remoteFlushing = true;
-  const batch = [...remoteQueue.entries()]; remoteQueue.clear();
   try {
-    await remoteFetch('jeffgyn_kv?on_conflict=key', {
-      method: 'POST',
-      headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-      body: JSON.stringify(batch.map(([key, value]) => ({ key, value, updated_at: new Date().toISOString() })))
-    });
-  } catch (e) {
-    console.error('remote persistence failed, will retry:', e.message);
-    for (const [k, v] of batch) if (!remoteQueue.has(k)) remoteQueue.set(k, v);
-    clearTimeout(remoteTimer); remoteTimer = setTimeout(flushRemote, 15000); remoteTimer.unref?.();
-  } finally { remoteFlushing = false; }
+    // Drain loop: items queued WHILE a batch is in flight are picked up by
+    // the next iteration instead of depending on a timer that already fired
+    // (the old code returned early when busy and nobody rescheduled, leaving
+    // data only on the ephemeral disk until some unrelated later save).
+    while (remoteQueue.size) {
+      const batch = [...remoteQueue.entries()]; remoteQueue.clear();
+      try {
+        await remoteFetch('jeffgyn_kv?on_conflict=key', {
+          method: 'POST',
+          headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+          body: JSON.stringify(batch.map(([key, value]) => ({ key, value, updated_at: new Date().toISOString() })))
+        });
+        remoteStatus.lastOkAt = new Date().toISOString();
+        remoteStatus.lastError = null; remoteStatus.lastErrorAt = null;
+      } catch (e) {
+        console.error('remote persistence failed, will retry:', e.message);
+        remoteStatus.lastError = String(e.message || e).match(/^supabase \d+/)?.[0] || 'remote write failed';
+        remoteStatus.lastErrorAt = new Date().toISOString();
+        for (const [k, v] of batch) if (!remoteQueue.has(k)) remoteQueue.set(k, v);
+        clearTimeout(remoteTimer); remoteTimer = setTimeout(flushRemote, 15000); remoteTimer.unref?.();
+        break;
+      }
+    }
+  } finally { remoteFlushing = false; notifyRemoteWaiters(); }
+}
+// Wait until everything queued so far is confirmed remotely (used at signup,
+// so a 201 never claims success before the account actually persisted).
+// Returns true when confirmed/local-only, false on timeout — caller then
+// answers with persistence:'pending' instead of pretending it is final.
+async function waitRemoteConfirmed(timeoutMs = 10000) {
+  if (!REMOTE) return true;
+  clearTimeout(remoteTimer);
+  flushRemote();
+  if (!remoteQueue.size && !remoteFlushing) return !remoteStatus.lastError;
+  return Promise.race([
+    new Promise(resolve => remoteWaiters.push(resolve)),
+    new Promise(resolve => { const t = setTimeout(() => resolve(false), timeoutMs); t.unref?.(); })
+  ]).then(() => !remoteQueue.size && !remoteFlushing && !remoteStatus.lastError);
 }
 
 const dbFile = path.join(DATA, 'db.json');
@@ -153,10 +197,17 @@ const clampNum = (v, lo, hi, fallback) => {
   return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : fallback;
 };
 const cleanStr = (v, max) => String(v ?? '').trim().slice(0, max);
-function sanitizePlanEntry(e) {
-  if (!e || typeof e !== 'object' || Array.isArray(e)) return null;
-  const id = cleanStr(e.id, 100);
-  if (!id) return null;
+// Plan limits are generous (owner library alone has 94 routines, names up to
+// 67 chars) and NEVER truncate silently: anything above a limit refuses the
+// whole save with a clear error, so routines/names/notes can't vanish or be
+// cut without the admin seeing it. sanitizePlan returns { error } then.
+const PLAN_LIMITS = { routines: 300, exercisesPerRoutine: 100, customExAdd: 300, name: 200, notes: 5000, id: 100 };
+function sanitizePlanEntry(e, fail) {
+  if (!e || typeof e !== 'object' || Array.isArray(e)) return fail('Exercício inválido no plano.');
+  const rawId = String(e.id ?? '').trim();
+  if (!rawId) return fail('Exercício sem identificação no plano.');
+  if (rawId.length > PLAN_LIMITS.id) return fail('Identificação de exercício longa demais.');
+  const id = rawId;
   const out = { id, sets: Math.round(clampNum(e.sets, 1, 20, 3)) };
   if (e.mode === 'time' || e.mode === 'reps') out.mode = e.mode;
   if (e.reps !== undefined) out.reps = Math.round(clampNum(e.reps, 1, 200, 10));
@@ -170,46 +221,76 @@ function sanitizePlanEntry(e) {
   if (e.inc !== undefined) out.inc = clampNum(e.inc, 0, 100, 0);
   if (e.bodyweight === true) out.bodyweight = true;
   if (e.side === true) out.side = true;
-  const sg = cleanStr(e.sg, 64); if (sg) out.sg = sg;
-  const prog = cleanStr(e.prog, 32); if (prog) out.prog = prog;
+  for (const [field, max] of [['sg', 64], ['prog', 64], ['note', 1000]]) {
+    const v = String(e[field] ?? '').trim();
+    if (v.length > max) return fail('Campo ' + field + ' longo demais no plano.');
+    if (v) out[field] = v;
+  }
   return out;
 }
 function sanitizePlan(plan) {
   if (!plan || typeof plan !== 'object' || Array.isArray(plan)) return null;
   if (!Array.isArray(plan.routines)) return null;
+  let error = null;
+  const fail = msg => { if (!error) error = msg; return null; };
+  if (plan.routines.length > PLAN_LIMITS.routines)
+    return { error: 'Plano com ' + plan.routines.length + ' rotinas: o limite é ' + PLAN_LIMITS.routines + '. Nada foi salvo.' };
   const seen = new Set();
   const routines = [];
-  for (const r of plan.routines.slice(0, 50)) {
-    if (!r || typeof r !== 'object' || Array.isArray(r)) continue;
-    const id = cleanStr(r.id, 64);
-    if (!id || seen.has(id)) continue;
+  for (const r of plan.routines) {
+    if (!r || typeof r !== 'object' || Array.isArray(r)) { fail('Rotina inválida no plano. Nada foi salvo.'); break; }
+    const id = String(r.id ?? '').trim();
+    if (!id) { fail('Rotina sem identificação no plano. Nada foi salvo.'); break; }
+    if (id.length > PLAN_LIMITS.id) { fail('Identificação de rotina longa demais. Nada foi salvo.'); break; }
+    if (seen.has(id)) { fail('Rotina duplicada no plano (' + id + '). Nada foi salvo.'); break; }
     seen.add(id);
-    const routine = {
-      id,
-      name: cleanStr(r.name, 60) || 'Treino',
-      emoji: cleanStr(r.emoji, 32) || 'dumbbell',
-      ex: (Array.isArray(r.ex) ? r.ex : []).slice(0, 60).map(sanitizePlanEntry).filter(Boolean)
-    };
-    const prog = cleanStr(r.prog, 32); if (prog) routine.prog = prog;
-    const notes = cleanStr(r.notes, 1000); if (notes) routine.notes = notes;
+    const name = String(r.name ?? '').trim();
+    if (name.length > PLAN_LIMITS.name) { fail('Nome de rotina com mais de ' + PLAN_LIMITS.name + ' caracteres. Nada foi salvo.'); break; }
+    const emoji = String(r.emoji ?? '').trim();
+    if (emoji.length > 64) { fail('Ícone de rotina inválido. Nada foi salvo.'); break; }
+    const notes = String(r.notes ?? '').trim();
+    if (notes.length > PLAN_LIMITS.notes) { fail('Notas de rotina com mais de ' + PLAN_LIMITS.notes + ' caracteres. Nada foi salvo.'); break; }
+    const prog = String(r.prog ?? '').trim();
+    if (prog.length > 64) { fail('Campo prog longo demais no plano. Nada foi salvo.'); break; }
+    const rawEx = Array.isArray(r.ex) ? r.ex : [];
+    if (rawEx.length > PLAN_LIMITS.exercisesPerRoutine) {
+      fail('Rotina "' + (name || id) + '" com ' + rawEx.length + ' exercícios: o limite é ' + PLAN_LIMITS.exercisesPerRoutine + '. Nada foi salvo.'); break;
+    }
+    const ex = [];
+    for (const e of rawEx) { const clean = sanitizePlanEntry(e, fail); if (error) break; ex.push(clean); }
+    if (error) break;
+    const routine = { id, name: name || 'Treino', emoji: emoji || 'dumbbell', ex };
+    if (prog) routine.prog = prog;
+    if (notes) routine.notes = notes;
     routines.push(routine);
   }
+  if (error) return { error };
   const ids = new Set(routines.map(r => r.id));
   const week = {};
   if (plan.week && typeof plan.week === 'object' && !Array.isArray(plan.week)) {
     for (let d = 0; d <= 6; d++) {
-      const v = cleanStr(plan.week[d] ?? plan.week[String(d)], 64);
+      const v = String(plan.week[d] ?? plan.week[String(d)] ?? '').trim();
       if (v && ids.has(v)) week[d] = v;
     }
   }
   // Custom exercises the admin copied in along with a routine (e.g. from their own
   // plan) — merged into the student's customEx by id, never replacing it.
-  const customExAdd = (Array.isArray(plan.customExAdd) ? plan.customExAdd : []).slice(0, 50)
-    .filter(x => x && typeof x === 'object' && !Array.isArray(x) && cleanStr(x.id, 100) && cleanStr(x.n, 80))
-    .map(x => ({
-      id: cleanStr(x.id, 100), n: cleanStr(x.n, 80), bp: cleanStr(x.bp, 40) || 'custom',
-      desc: cleanStr(x.desc, 1000), tg: cleanStr(x.tg, 40), eq: cleanStr(x.eq, 40) || 'custom', custom: true
-    }));
+  const rawCustom = Array.isArray(plan.customExAdd) ? plan.customExAdd : [];
+  if (rawCustom.length > PLAN_LIMITS.customExAdd)
+    return { error: 'Exercícios personalizados demais no plano: o limite é ' + PLAN_LIMITS.customExAdd + '. Nada foi salvo.' };
+  const customExAdd = [];
+  for (const x of rawCustom) {
+    if (!x || typeof x !== 'object' || Array.isArray(x)) return { error: 'Exercício personalizado inválido. Nada foi salvo.' };
+    const cid = String(x.id ?? '').trim(), cn = String(x.n ?? '').trim();
+    const desc = String(x.desc ?? '').trim();
+    if (!cid || !cn) return { error: 'Exercício personalizado sem identificação ou nome. Nada foi salvo.' };
+    if (cid.length > PLAN_LIMITS.id || cn.length > PLAN_LIMITS.name || desc.length > PLAN_LIMITS.notes)
+      return { error: 'Exercício personalizado com campo longo demais. Nada foi salvo.' };
+    customExAdd.push({
+      id: cid, n: cn, bp: cleanStr(x.bp, 40) || 'custom',
+      desc, tg: cleanStr(x.tg, 40), eq: cleanStr(x.eq, 40) || 'custom', custom: true
+    });
+  }
   return { routines, week, customExAdd };
 }
 
@@ -542,7 +623,16 @@ async function setPassword(user, password) {
 
 /* ---------- routes ---------- */
 const routes = {
-  'GET /api/health': async (req, res) => json(res, 200, { ok: true, persistence: REMOTE ? 'supabase' : 'local' }),
+  // Always 200 (Render health check must not restart-loop the service), but
+  // the body tells the truth: queued writes, last confirmed write, last error.
+  'GET /api/health': async (req, res) => json(res, 200, {
+    ok: true, persistence: REMOTE ? 'supabase' : 'local',
+    remote: REMOTE ? {
+      pending: remoteQueue.size, flushing: remoteFlushing,
+      lastOkAt: remoteStatus.lastOkAt,
+      lastError: remoteStatus.lastError, lastErrorAt: remoteStatus.lastErrorAt
+    } : null
+  }),
 
   // Public config the login screen needs before anyone is signed in.
   'GET /api/config': async (req, res) => json(res, 200, { invite_only: INVITE_ONLY }),
@@ -565,8 +655,11 @@ const routes = {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return json(res, 400, { error: 'Informe um e-mail válido.' });
     if (password.length < 8 || password.length > 200) return json(res, 400, { error: 'A senha precisa ter entre 8 e 200 caracteres.' });
     if (db.users.some(u => u.email === email)) return json(res, 409, { error: 'Este e-mail já possui cadastro. Entre na sua conta.' });
-    if (INVITE_ONLY && !db.invites.some(i => i.code === code && !i.usedBy && !i.revoked))
-      return json(res, 403, { error: 'É necessário um código de convite válido.' });
+    // Owner e-mails never need an invite: after a wipe there is no admin yet
+    // to generate one, and the owner must always be able to re-register.
+    const inviteExempt = ADMIN_EMAILS.includes(email) || (!ADMIN_EMAILS.length && !ADMIN_UIDS.length && db.users.length === 0);
+    if (INVITE_ONLY && !inviteExempt && !db.invites.some(i => i.code === code && !i.usedBy && !i.revoked))
+      return json(res, 403, { error: 'É necessário um código de convite válido. Peça o código ao seu treinador.' });
     const salt = crypto.randomBytes(16).toString('hex');
     const passwordHash = await new Promise((resolve, reject) => crypto.scrypt(password, salt, 64, (err, key) => err ? reject(err) : resolve(key.toString('hex'))));
     // Re-check after the scrypt await: a concurrent signup may have taken this e-mail meanwhile.
@@ -577,14 +670,19 @@ const routes = {
     // by signing up first after a wipe — only the configured owner e-mails.
     if (!ADMIN_EMAILS.length && !ADMIN_UIDS.length && !db.users.some(isAdmin)) user.admin = true;
     const recoveryCode = issueRecoveryCode(user);
-    if (INVITE_ONLY) {
+    if (INVITE_ONLY && !inviteExempt) {
       const invite = db.invites.find(i => i.code === code && !i.usedBy && !i.revoked);
       if (!invite) return json(res, 403, { error: 'O convite não está mais válido. Solicite outro.' });
       user.invitedBy = invite.code; invite.usedBy = user.id; invite.usedAt = user.created;
     }
     db.users.push(user);
     saveDb();
-    json(res, 201, { user: { id: user.id, name: user.name, admin: isAdmin(user) }, recoveryCode }, { 'Set-Cookie': sessionCookie(user), 'X-Include-Token': req.headers['x-jeffgyn-client'] === 'app' ? '1' : '0' });
+    // Do not claim definitive success before the remote write is confirmed:
+    // wait for it (bounded), and say persistence:'pending' if it timed out —
+    // the account exists locally and the queue keeps retrying, but a redeploy
+    // before confirmation could still lose it.
+    const confirmed = await waitRemoteConfirmed();
+    json(res, 201, { user: { id: user.id, name: user.name, admin: isAdmin(user) }, recoveryCode, persistence: !REMOTE ? 'local' : confirmed ? 'confirmed' : 'pending' }, { 'Set-Cookie': sessionCookie(user), 'X-Include-Token': req.headers['x-jeffgyn-client'] === 'app' ? '1' : '0' });
   },
 
   'POST /api/auth/login': async (req, res) => {
@@ -715,7 +813,8 @@ const routes = {
       transports: body.credential?.response?.transports || []
     });
     saveDb();
-    json(res, 200, { user: { id: user.id, name: user.name, admin: isAdmin(user) } }, { 'Set-Cookie': sessionCookie(user), 'X-Include-Token': req.headers['x-jeffgyn-client'] === 'app' ? '1' : '0' });
+    const confirmed = await waitRemoteConfirmed();
+    json(res, 200, { user: { id: user.id, name: user.name, admin: isAdmin(user) }, persistence: !REMOTE ? 'local' : confirmed ? 'confirmed' : 'pending' }, { 'Set-Cookie': sessionCookie(user), 'X-Include-Token': req.headers['x-jeffgyn-client'] === 'app' ? '1' : '0' });
   },
 
   'POST /api/login/options': async (req, res) => {
@@ -809,6 +908,10 @@ const routes = {
   'POST /api/ai/workout': async (req, res) => {
     const user = readSession(req);
     if (!user) return json(res, 401, { error: 'Faça login para gerar treinos.' });
+    // The AI key is the owner's: only admin, invited or grandfathered/approved
+    // accounts may spend it. With invite-only signup this is defense in depth.
+    if (INVITE_ONLY && !isAdmin(user) && !user.invitedBy && user.aiApproved !== true)
+      return json(res, 403, { error: 'A geração por IA é liberada pelo treinador para alunos convidados.' });
     const provider = db.settings.activeAIProvider || 'openai';
     const key = decryptSetting(db.settings.aiKeys[provider]) || (provider === 'openai' ? (decryptSetting(db.settings.openaiApiKey) || process.env.OPENAI_API_KEY) : '');
     if (!key) return json(res, 503, { error: 'O administrador precisa cadastrar e ativar uma chave de API em Administração.' });
@@ -982,6 +1085,7 @@ const routes = {
     if (!student) return json(res, 404, { error: 'Aluno não encontrado.' });
     if (student.disabled) return json(res, 400, { error: 'Este aluno está com a conta desativada.' });
     const plan = sanitizePlan(body.plan);
+    if (plan?.error) return json(res, 400, { error: plan.error });
     if (!plan || !plan.routines.length) return json(res, 400, { error: 'Escolha um treino válido para enviar.' });
     if (plan.routines.some(r => !r.ex.length)) return json(res, 400, { error: 'O treino escolhido está sem exercícios.' });
     const pending = db.workoutDeliveries.filter(d => d.studentId === student.id && d.status === 'pending');
@@ -1176,6 +1280,7 @@ const routes = {
     const u = db.users.find(x => x.id === body.id);
     if (!u) return json(res, 404, { error: 'Aluno não encontrado.' });
     const plan = sanitizePlan(body.plan);
+    if (plan?.error) return json(res, 400, { error: plan.error });
     if (!plan) return json(res, 400, { error: 'Plano inválido.' });
     const S = readState(u.id) || {};
     if (body.baseTs !== undefined && body.baseTs !== null && (+body.baseTs || 0) !== (+S._ts || 0))
@@ -1353,4 +1458,13 @@ db.anamnesis = (db.anamnesis && typeof db.anamnesis === 'object' && !Array.isArr
     console.error('remote persistence unavailable at boot, continuing with local files:', e.message);
   }
 }
-hydrateFromRemote().finally(() => server.listen(PORT, () => console.log(`gym-api on :${PORT} (rpID=${RP_ID}, origin=${ORIGIN}, persistence=${REMOTE ? 'supabase' : 'local'})`)));
+function grandfatherAiApproval() {
+  // One-time migration when invite-only/AI gating arrives: accounts that
+  // already exist are the owner's known students — keep their AI access.
+  // New accounts only get in (and get AI) via invite from now on.
+  if (db.settings.aiGrandfathered || !db.users.length) return; // empty db: nothing to grandfather, and never queue an empty db over the remote one
+  for (const u of db.users) if (u.aiApproved === undefined) u.aiApproved = true;
+  db.settings.aiGrandfathered = true;
+  saveDb();
+}
+hydrateFromRemote().finally(() => { grandfatherAiApproval(); server.listen(PORT, () => console.log(`gym-api on :${PORT} (rpID=${RP_ID}, origin=${ORIGIN}, persistence=${REMOTE ? 'supabase' : 'local'}, inviteOnly=${INVITE_ONLY})`)); });
