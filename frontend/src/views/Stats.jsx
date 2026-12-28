@@ -17,6 +17,64 @@ import {
   effortHistogram, isHardSet, HARD_RIR
 } from '../lib/effort.js'
 import { Button, Segmented, SelectRow } from '../components/ui.jsx'
+import { calcMacros, formulaTexto, OBJETIVOS } from '../lib/macros.js'
+import { useUI } from '../store/useUI.js'
+
+// Calculadora de calorias/macros pelo peso (lib/macros.js): ganho de massa,
+// recomposição (fórmula do @romeusantana) e perda de gordura. O peso vem
+// pré-preenchido do perfil/última pesagem; salvar grava S.macroGoal, que
+// reabre preenchido. Não mexe em treino nem semana — é só a meta do dia.
+function MacrosCard({ S }) {
+  const update = useStore(s => s.update)
+  const saved = S.macroGoal && typeof S.macroGoal === 'object' ? S.macroGoal : null
+  const bwKg = S.bodyweight.length
+    ? Number((S.bodyweight[S.bodyweight.length - 1].w / (S.unit === 'lb' ? 2.20462 : 1)).toFixed(1))
+    : null
+  const [peso, setPeso] = useState(() => saved?.pesoKg ?? S.profile?.weightKg ?? bwKg ?? '')
+  const [objetivo, setObjetivo] = useState(() => saved?.objetivo || 'recomposicao')
+  const m = calcMacros(peso, objetivo)
+  const linhas = m ? [
+    ['Proteína', m.proteina + ' g', 'proteina'],
+    ['Carboidrato', m.carboidrato + ' g', 'carboidrato'],
+    ['Gordura', m.gordura + ' g', 'gordura'],
+    ['Fibra', m.fibra + ' g', 'fibra']
+  ] : []
+
+  return <div className="card">
+    <h2>Calculadora de macros <span className="dim" style={{ textTransform: 'none', letterSpacing: 0 }}>· calorias e macros pelo peso</span></h2>
+    <Segmented className="seg-range" value={objetivo} onChange={setObjetivo} options={OBJETIVOS} />
+    <div className="row" style={{ gap: 8, alignItems: 'center', marginTop: 10 }}>
+      <span className="small dim">Seu peso (kg)</span>
+      <input className="input" type="number" min="30" max="250" step="0.1" placeholder="Ex.: 80"
+        style={{ width: 110 }} value={peso} onChange={e => setPeso(e.target.value)} />
+    </div>
+    {m ? <>
+      <div className="row between" style={{ alignItems: 'flex-end', marginTop: 12 }}>
+        <div>
+          <div className="stat-v">{fmtNum(m.kcal)} kcal</div>
+          <div className="small dim">por dia · {formulaTexto(objetivo, 'kcal')}</div>
+        </div>
+        <Button size="sm" variant="primary" icon="target" onClick={() => {
+          update(s => { s.macroGoal = { objetivo, pesoKg: Number(peso), ...m, ts: Date.now() } })
+          useUI.getState().toast('Meta de macros salva')
+        }}>Salvar como meta</Button>
+      </div>
+      <div style={{ marginTop: 8 }}>
+        {linhas.map(([nome, valor, campo]) => <div key={campo} className="mrow">
+          <span className="nm">{nome}</span>
+          <span className="small dim">{formulaTexto(objetivo, campo)}</span>
+          <span className="v"><b>{valor}</b></span>
+        </div>)}
+      </div>
+      {saved && <div className="small dim" style={{ marginTop: 8 }}>
+        Meta salva: {OBJETIVOS.find(o => o.value === saved.objetivo)?.label || saved.objetivo} · {fmtNum(saved.kcal)} kcal · proteína {saved.proteina} g · carboidrato {saved.carboidrato} g · gordura {saved.gordura} g · fibra {saved.fibra} g
+      </div>}
+    </> : <div className="muted small" style={{ marginTop: 10 }}>Informe um peso entre 30 e 250 kg para calcular.</div>}
+    <div className="small dim" style={{ marginTop: 8 }}>
+      Estimativa inicial — ajuste pela balança e pelo espelho em 2–3 semanas. Não substitui nutricionista.
+    </div>
+  </div>
+}
 
 // Which muscles the training in a window actually hit — and, the point of the card,
 // which ones it keeps missing. Shading is relative within the window (lib/muscles.js).
@@ -209,6 +267,8 @@ export default function Stats() {
       <h2>{t('Activity — last 12 months')} <span className="dim" style={{ textTransform: 'none', letterSpacing: 0 }}>· {t('by time trained')}</span></h2>
       <Heatmap S={S} onDay={iso => { const ws = S.workouts.filter(w => w.d === iso); if (ws.length === 1) workoutDetailSheet(ws[0]); else if (ws.length) calendarSheet(iso) }} />
     </div>
+
+    <MacrosCard S={S} />
 
     {S.workouts.length > 0 && <MuscleBalance S={S} />}
     {anyEffort && <EffortCard S={S} />}
