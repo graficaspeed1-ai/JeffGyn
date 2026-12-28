@@ -13,6 +13,20 @@ export function toggleOpenId(openIds, id) {
   return openIds.includes(id) ? openIds.filter(x => x !== id) : [...openIds, id]
 }
 
+// Minimizar/expandir todas de uma vez (só exibição, nada grava no plano).
+export function openAllIds(routines) {
+  return (routines || []).map(r => r.id)
+}
+
+export function closeAllIds() {
+  return []
+}
+
+// Total de séries da ficha, para o resumo quando minimizada.
+export function routineSets(routine) {
+  return (routine?.ex || []).reduce((sum, e) => sum + (Number(e.sets) || 0), 0)
+}
+
 export function readStoredOpen(key) {
   try {
     const raw = sessionStorage.getItem(key)
