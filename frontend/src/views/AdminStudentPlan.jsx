@@ -59,9 +59,14 @@ export default function AdminStudentPlan() {
     setError(''); setConflict(false)
     api('/api/admin/user/plan?id=' + encodeURIComponent(id)).then(d => {
       setData(d)
-      setRoutines(clone(d.plan.routines || []))
-      setWeek(clone(d.plan.week || {}))
-      setOpenIds(defaultOpenIds(d.plan.routines || [], d.plan.week || {}, new Date().getDay(), readStoredOpen(openKey)))
+      // Ficha malformada no estado do aluno (sem ex, sem nome) não pode
+      // derrubar a tela: normaliza na entrada, o resto da tela assume ex[].
+      const routines = (Array.isArray(d.plan?.routines) ? d.plan.routines : [])
+        .filter(r => r && typeof r === 'object')
+        .map(r => ({ ...r, name: typeof r.name === 'string' ? r.name : 'Treino', ex: Array.isArray(r.ex) ? r.ex.filter(e => e && typeof e === 'object' && e.id) : [] }))
+      setRoutines(clone(routines))
+      setWeek(clone(d.plan?.week || {}))
+      setOpenIds(defaultOpenIds(routines, d.plan?.week || {}, new Date().getDay(), readStoredOpen(openKey)))
       setBaseTs(d.lastSync)
       setDirty(false)
       setPendingCustom([])
@@ -273,7 +278,7 @@ export default function AdminStudentPlan() {
       <div className="row" style={{ gap: 8 }}>
         <select className="input" style={{ flex: 1 }} value={copyFrom} onChange={e => setCopyFrom(e.target.value)}>
           <option value="">Escolha uma ficha sua…</option>
-          {(myState.routines || []).map(r => <option key={r.id} value={r.id}>{r.name} ({r.ex.length} ex.)</option>)}
+          {(myState.routines || []).map(r => <option key={r.id} value={r.id}>{r.name} ({(r.ex || []).length} ex.)</option>)}
         </select>
         <Button size="sm" variant="primary" disabled={!copyFrom} onClick={copyMine}>Copiar</Button>
       </div>
