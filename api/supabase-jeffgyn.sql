@@ -16,3 +16,10 @@ create table if not exists public.jeffgyn_kv (
 -- RLS ligado e NENHUMA policy: anon/authenticated não leem nem escrevem.
 -- Só a service_role (servidor JeffGyn) acessa, pois ela ignora RLS.
 alter table public.jeffgyn_kv enable row level security;
+
+-- OBRIGATÓRIO: sem este GRANT o PostgREST responde 403/42501
+-- "permission denied for table jeffgyn_kv" mesmo com a service_role key,
+-- e NADA é persistido (foi o que derrubou a conta do dono em 26/12/2026).
+-- Conferir depois: a tabela precisa ganhar as linhas "db" e "vapid"
+-- após o primeiro boot do servidor.
+grant select, insert, update, delete on table public.jeffgyn_kv to service_role;
