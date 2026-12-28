@@ -3,7 +3,9 @@ import { useNavigate } from 'react-router-dom'
 import { useStore } from '../store/useStore.js'
 import { DAYN, uid, exCount } from '../lib/format.js'
 import { t } from '../lib/i18n.js'
-import { dayAssignSheet, loadStarterPlan, planToolsSheet } from '../sheets.jsx'
+import { dayAssignSheet, loadStarterPlan, planToolsSheet, confirmSheet } from '../sheets.jsx'
+import { dedupeRoutines, countDuplicates } from '../lib/dedupe.js'
+import { useUI } from '../store/useUI.js'
 import Icon from '../components/Icon.jsx'
 import { Button } from '../components/ui.jsx'
 import { glyphOf, DEFAULT_GLYPH } from '../lib/glyphs.js'
@@ -24,6 +26,21 @@ export default function Plan() {
   const [aiLoading, setAiLoading] = useState(false)
   const [aiError, setAiError] = useState('')
   const [aiDraft, setAiDraft] = useState(null)
+
+  const dupCount = countDuplicates(S.routines)
+  const removeDuplicates = () => confirmSheet({
+    title: 'Remover treinos duplicados?',
+    message: dupCount + ' cópia(s) idêntica(s) serão removidas, mantendo uma de cada treino. Sua semana não muda.',
+    confirmText: 'Remover duplicadas', danger: true,
+    onConfirm: () => {
+      update(s => {
+        const out = dedupeRoutines(s.routines)
+        s.routines = out.routines
+        for (const d of Object.keys(s.week || {})) if (out.remap[s.week[d]]) s.week[d] = out.remap[s.week[d]]
+      })
+      useUI.getState().toast(dupCount + ' duplicada(s) removida(s)')
+    }
+  })
 
   const addRoutine = () => {
     const r = { id: uid(), name: t('New routine'), emoji: DEFAULT_GLYPH, ex: [] }
@@ -76,8 +93,11 @@ export default function Plan() {
       </div>
     </div><div>
       <div className="row between" style={{ marginTop: 22, marginBottom: 10 }}>
-        <h4 className="sec" style={{ margin: 0 }}>{t('Routines')}</h4>
-        <Button size="sm" variant="tinted" icon="plus" onClick={addRoutine}>{t('New')}</Button>
+        <h4 className="sec" style={{ margin: 0 }}>{t('Routines')} ({S.routines.length})</h4>
+        <div className="row" style={{ gap: 8 }}>
+          {dupCount > 0 && <Button size="sm" variant="tinted" onClick={removeDuplicates}>Remover {dupCount} duplicadas</Button>}
+          <Button size="sm" variant="tinted" icon="plus" onClick={addRoutine}>{t('New')}</Button>
+        </div>
       </div>
       {S.routines.length ? <div className="list">{S.routines.map(r => <div key={r.id} className="item" onClick={() => nav('/plan/r/' + r.id)}>
         <span className="lrow-i"><Icon name={glyphOf(r.emoji)} /></span>
