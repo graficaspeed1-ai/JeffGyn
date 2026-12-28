@@ -14,7 +14,7 @@ import { exOr, exName } from '../lib/exercises.js'
 import { exLine } from '../lib/history.js'
 import { api } from '../lib/api.js'
 import { allExercises } from '../lib/exercises.js'
-import { defaultOpenIds, toggleOpenId, readStoredOpen, storeOpen } from '../lib/accordion.js'
+import { defaultOpenIds, toggleOpenId, readStoredOpen, storeOpen, openAllIds, closeAllIds, routineSets } from '../lib/accordion.js'
 
 export default function Plan() {
   const nav = useNavigate()
@@ -54,6 +54,7 @@ export default function Plan() {
     .filter(d => S.week[d] === id)
     .map(d => t(DAYN[d]))
   const togglePreview = id => setOpenIds(current => { const next = toggleOpenId(current, id); storeOpen('jeffgyn-plan-open', next); return next })
+  const setAllPreview = next => { setOpenIds(next); storeOpen('jeffgyn-plan-open', next) }
   const weekDays = [{ id: 1, name: 'Segunda' }, { id: 2, name: 'Terça' }, { id: 3, name: 'Quarta' }, { id: 4, name: 'Quinta' }, { id: 5, name: 'Sexta' }, { id: 6, name: 'Sábado' }, { id: 0, name: 'Domingo' }]
   const generateWithAI = async () => {
     setAiLoading(true); setAiError(''); setAiDraft(null)
@@ -141,8 +142,14 @@ export default function Plan() {
           </div>
         </div>}
       </div>
-      {!S.routines.length ? <div className="empty"><div className="ico"><Icon name="clipboard" /></div>Você ainda não tem treinos cadastrados.</div> :
-        grouped.map(({ group, routines }) => <div key={group}>
+      {!S.routines.length ? <div className="empty"><div className="ico"><Icon name="clipboard" /></div>Você ainda não tem treinos cadastrados.</div> : <>
+        {S.routines.length > 1 && <div className="row" style={{ gap: 8, flexWrap: 'wrap', marginBottom: 4 }}>
+          <Button size="sm" variant="tinted" icon="chevronUp" disabled={!openIds.length}
+            onClick={() => setAllPreview(closeAllIds())}>Minimizar todas</Button>
+          <Button size="sm" variant="tinted" icon="chevronDown" disabled={openIds.length >= S.routines.length}
+            onClick={() => setAllPreview(openAllIds(S.routines))}>Expandir todas</Button>
+        </div>}
+        {grouped.map(({ group, routines }) => <div key={group}>
           <h4 className="sec" style={{ margin: '16px 0 8px' }}>{group} ({routines.length})</h4>
           <div className="list">{routines.map(r => {
           const days = daysFor(r.id)
@@ -151,9 +158,11 @@ export default function Plan() {
             <div className="row between" style={{ gap: 10, cursor: 'pointer' }} onClick={() => togglePreview(r.id)} role="button" aria-expanded={opened} aria-label={(opened ? 'Minimizar ' : 'Expandir ') + r.name}>
               <div className="row" style={{ minWidth: 0, gap: 10 }}>
                 <span className="lrow-i"><Icon name={glyphOf(r.emoji)} /></span>
-                <div className="grow"><div className="tt">{r.name}</div><div className="ss">{r.ex.length} exercício(s){days.length ? ' · ' + days.join(', ') : ' · Sem dia definido'}</div></div>
+                <div className="grow"><div className="tt">{r.name}</div><div className="ss">{r.ex.length} exercício(s) · {routineSets(r)} série(s){days.length ? ' · ' + days.join(', ') : ' · Sem dia definido'}</div></div>
               </div>
-              <Button size="sm" variant="tinted" icon={opened ? 'chevronUp' : 'chevronDown'} onClick={e => { e.stopPropagation(); togglePreview(r.id) }}>{opened ? 'Minimizar' : 'Expandir'}</Button>
+              <Button size="sm" variant="tinted" icon={opened ? 'chevronUp' : 'chevronDown'} aria-expanded={opened}
+                aria-label={(opened ? 'Minimizar ' : 'Expandir ') + r.name} style={{ flexShrink: 0, minHeight: 40 }}
+                onClick={e => { e.stopPropagation(); togglePreview(r.id) }}>{opened ? 'Minimizar' : 'Expandir'}</Button>
             </div>
             {opened && <div style={{ marginTop: 14 }}>
               {r.ex.length ? r.ex.map((entry, index) => {
@@ -172,6 +181,7 @@ export default function Plan() {
           })}
           </div>
         </div>)}
+      </>}
     </div>}
   </>
 }
