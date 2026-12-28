@@ -5,6 +5,7 @@ import { DAYN, uid, exCount } from '../lib/format.js'
 import { t } from '../lib/i18n.js'
 import { dayAssignSheet, loadStarterPlan, planToolsSheet, confirmSheet } from '../sheets.jsx'
 import { dedupeRoutines, countDuplicates } from '../lib/dedupe.js'
+import { groupRoutines } from '../lib/routineGroups.js'
 import { useUI } from '../store/useUI.js'
 import Icon from '../components/Icon.jsx'
 import { Button } from '../components/ui.jsx'
@@ -28,6 +29,7 @@ export default function Plan() {
   const [aiDraft, setAiDraft] = useState(null)
 
   const dupCount = countDuplicates(S.routines)
+  const grouped = groupRoutines(S.routines)
   const removeDuplicates = () => confirmSheet({
     title: 'Remover treinos duplicados?',
     message: dupCount + ' cópia(s) idêntica(s) serão removidas, mantendo uma de cada treino. Sua semana não muda.',
@@ -99,10 +101,13 @@ export default function Plan() {
           <Button size="sm" variant="tinted" icon="plus" onClick={addRoutine}>{t('New')}</Button>
         </div>
       </div>
-      {S.routines.length ? <div className="list">{S.routines.map(r => <div key={r.id} className="item" onClick={() => nav('/plan/r/' + r.id)}>
-        <span className="lrow-i"><Icon name={glyphOf(r.emoji)} /></span>
-        <div className="grow"><div className="tt">{r.name}</div><div className="ss">{exCount(r.ex.length)}</div></div>
-        <Icon name="chevronRight" className="chev" /></div>)}</div> : <>
+      {S.routines.length ? grouped.map(({ group, routines }) => <div key={group}>
+        <h4 className="sec" style={{ margin: '16px 0 8px' }}>{group} ({routines.length})</h4>
+        <div className="list">{routines.map(r => <div key={r.id} className="item" onClick={() => nav('/plan/r/' + r.id)}>
+          <span className="lrow-i"><Icon name={glyphOf(r.emoji)} /></span>
+          <div className="grow"><div className="tt">{r.name}</div><div className="ss">{exCount(r.ex.length)}</div></div>
+          <Icon name="chevronRight" className="chev" /></div>)}</div>
+      </div>) : <>
         <div className="empty"><div className="ico"><Icon name="clipboard" /></div>{t('No routines yet.')}<br />{t('Create one or load the starter plan.')}</div>
         <Button icon="sparkles" onClick={loadStarterPlan}>{t('Load starter plan (Push / Pull / Legs)')}</Button>
       </>}
@@ -137,7 +142,9 @@ export default function Plan() {
         </div>}
       </div>
       {!S.routines.length ? <div className="empty"><div className="ico"><Icon name="clipboard" /></div>Você ainda não tem treinos cadastrados.</div> :
-        <div className="list">{S.routines.map(r => {
+        grouped.map(({ group, routines }) => <div key={group}>
+          <h4 className="sec" style={{ margin: '16px 0 8px' }}>{group} ({routines.length})</h4>
+          <div className="list">{routines.map(r => {
           const days = daysFor(r.id)
           const opened = openIds.includes(r.id)
           return <div className="card" key={r.id} style={{ marginBottom: 10 }}>
@@ -162,8 +169,9 @@ export default function Plan() {
               </div>
             </div>}
           </div>
-        })}
-        </div>}
+          })}
+          </div>
+        </div>)}
     </div>}
   </>
 }
