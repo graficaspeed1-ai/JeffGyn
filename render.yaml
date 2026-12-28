@@ -29,6 +29,12 @@ services:
       # mesmo depois de redeploy apagar as contas (disco efêmero).
       - key: ADMIN_EMAILS
         value: jsafera1@gmail.com,jsafera1@yahoo.com.br
+      # Cadastro só com convite gerado pelo admin (Admin > convites).
+      # O código já liga isso por padrão quando há ADMIN_EMAILS; a variável
+      # explícita deixa a intenção visível no painel. Dono (ADMIN_EMAILS)
+      # nunca precisa de convite. Só mude para 0 se quiser cadastro aberto.
+      - key: INVITE_ONLY
+        value: "1"
       # Segredo de sessão estável entre redeploys (gerado uma vez pelo
       # Render). Trocar desloga todo mundo e invalida chaves de IA salvas.
       - key: SESSION_SECRET
