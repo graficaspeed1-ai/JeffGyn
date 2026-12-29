@@ -848,6 +848,22 @@ h4.sec{
   max-width:88vw;text-align:center;
 }
 #toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+#toast-stack{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(96px + var(--sab));z-index:200;
+  display:flex;flex-direction:column;align-items:center;gap:8px;width:max-content;max-width:88vw}
+.toast-item{background:color-mix(in srgb,var(--surface-2) 92%,transparent);color:var(--label);
+  backdrop-filter:saturate(180%) blur(20px);-webkit-backdrop-filter:saturate(180%) blur(20px);
+  border:var(--hair) solid var(--sep-op);border-radius:99px;padding:11px 20px;font-size:15px;font-weight:500;
+  box-shadow:0 10px 30px -6px rgba(0,0,0,.5);max-width:88vw;text-align:center;cursor:pointer;
+  animation:toast-in var(--med) var(--ease)}
+.toast-item.error{border-color:color-mix(in srgb,var(--red) 55%,transparent);color:var(--red)}
+.toast-item.success{border-color:color-mix(in srgb,var(--green) 55%,transparent)}
+@keyframes toast-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+
+/* --- skeleton (loading placeholder) --- */
+.skel{border-radius:8px;background:linear-gradient(100deg,var(--surface) 40%,var(--surface-2) 50%,var(--surface) 60%);
+  background-size:200% 100%;animation:skel-shimmer 1.4s ease-in-out infinite}
+@keyframes skel-shimmer{from{background-position:120% 0}to{background-position:-80% 0}}
+@media (prefers-reduced-motion:reduce){.skel{animation:none}.toast-item{animation:none}}
 
 /* ---------------------------------------------------------------- misc --- */
 .empty{text-align:center;color:var(--label-2);padding:44px 20px;font-size:15px;line-height:1.45}
