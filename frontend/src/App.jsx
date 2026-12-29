@@ -28,6 +28,8 @@ import Admin from './views/Admin.jsx'
 import AdminStudentPlan from './views/AdminStudentPlan.jsx'
 import WorkoutInbox from './components/WorkoutInbox.jsx'
 import MinhaConta from './views/MinhaConta.jsx'
+import { syncLabel } from './lib/sync.js'
+import { isLocalUser } from './lib/api.js'
 
 bindUI(useUI)   // lets the shared controls open sheets without importing the store at module scope
 
@@ -37,6 +39,22 @@ function applyPrefs(theme, accent) {
   de.dataset.accent = ACCENTS[accent] ? accent : 'sky'
   const meta = document.querySelector('meta[name="theme-color"]')
   if (meta) meta.content = de.dataset.theme === 'light' ? '#f2f2f7' : '#000000'
+}
+
+// Indicador discreto da sincronização otimista: só aparece com envio
+// pendente/falho. No erro, tocar tenta de novo na hora.
+function SyncBadge() {
+  const syncStatus = useStore(s => s.syncStatus)
+  const user = useStore(s => s.user)
+  const pushState = useStore(s => s.pushState)
+  if (!user || isLocalUser(user) || syncStatus === 'idle') return null
+  return (
+    <button id="syncbadge" className={syncStatus === 'error' ? 'error' : ''}
+      onClick={() => syncStatus === 'error' && pushState()} aria-live="polite">
+      {syncStatus !== 'error' && <span className="btn-spin" aria-hidden="true" />}
+      <span>{syncLabel(syncStatus)}</span>
+    </button>
+  )
 }
 
 function Shell() {
@@ -82,7 +100,7 @@ function Shell() {
           )}
         </ErrorBoundary>
       </div>
-      {authed && <><TabBar onStart={startFlow} /><RestTimer /></>}
+      {authed && <><SyncBadge /><TabBar onStart={startFlow} /><RestTimer /></>}
       {/* Sheets fora de boundary derrubavam o app inteiro (tela branca) se o
           conteúdo lançasse no render; contido aqui, sobra a tela de recarregar. */}
       <ErrorBoundary><Modals /></ErrorBoundary>
