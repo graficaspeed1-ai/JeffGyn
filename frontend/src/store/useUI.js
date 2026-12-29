@@ -4,13 +4,14 @@ import { beep, vibrate } from '../lib/sound.js'
 import { api } from '../lib/api.js'
 import { t } from '../lib/i18n.js'
 import { useStore } from './useStore.js'
+import { enqueueToast, dismissToast as dropToast, toastDuration } from '../lib/toast.js'
 
 // Fire-and-forget: lets the server push a "rest over" alert if this tab gets suspended
 // before the local timer completes. No-ops for guests / offline.
 const pushRestTimer = sec => { if (useStore.getState().user) api('/api/push/rest-timer', { method: 'POST', body: JSON.stringify({ seconds: sec }) }).catch(() => {}) }
 const cancelPushRestTimer = () => { if (useStore.getState().user) api('/api/push/rest-timer/cancel', { method: 'POST', body: '{}' }).catch(() => {}) }
 
-let toastTm = null
+const toastTms = new Map()
 let timerInt = null
 let timerTick = null
 let workInt = null
@@ -19,7 +20,7 @@ let workDone = null
 
 export const useUI = create((set, get) => ({
   sheets: [],          // { id, render:(close)=>JSX, kind:'sheet'|'center', locked }
-  toastMsg: '',
+  toasts: [],          // { id, msg, type:'info'|'success'|'error' }
   timer: null,         // rest countdown between sets — { left, total, endsAt }
   work: null,          // work countdown DURING a timed set (issue #16) — { left, total, endsAt, label }
 
@@ -32,11 +33,14 @@ export const useUI = create((set, get) => ({
   closeSheet(id) { set(s => ({ sheets: s.sheets.filter(x => x.id !== id) })) },
   closeAll() { set({ sheets: [] }) },
 
-  toast(msg) {
-    set({ toastMsg: msg })
-    clearTimeout(toastTm)
-    toastTm = setTimeout(() => set({ toastMsg: '' }), 2200)
+  toast(msg, type = 'info') {
+    if (!msg) return
+    const item = { id: uid(), msg: String(msg), type }
+    set(s => ({ toasts: enqueueToast(s.toasts, item) }))
+    clearTimeout(toastTms.get(item.msg))
+    toastTms.set(item.msg, setTimeout(() => get().dismissToast(item.id), toastDuration(item.msg, type)))
   },
+  dismissToast(id) { set(s => ({ toasts: dropToast(s.toasts, id) })) },
 
   startRest(sec) {
     get().stopRest()
