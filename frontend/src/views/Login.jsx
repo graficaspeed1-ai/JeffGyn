@@ -54,7 +54,7 @@ function RegisterSheet({ close, initialEmail = '' }) {
       }
     } catch (e) {
       if (!isServerUnavailable(e)) {
-        if (e.code === 'account_not_found') { useUI.getState().toast(e.message); return }
+        if (e.code === 'account_not_found') { useUI.getState().toast(e.message, 'error'); return }
         useUI.getState().toast(inviteRejectedMessage(e) || e.message || 'Não foi possível criar a conta.')
         return
       }
@@ -201,7 +201,7 @@ export default function Login() {
       // trocado): oferece criar a conta já com o e-mail preenchido, em vez
       // de dizer que a senha está errada.
       if (e.code === 'account_not_found' && !hasLocalAccount(email)) {
-        useUI.getState().toast(e.message)
+        useUI.getState().toast(e.message, 'error')
         useUI.getState().openSheet(close => <RegisterSheet close={close} initialEmail={email} />)
         return
       }
@@ -220,7 +220,7 @@ export default function Login() {
           return
         }
       }
-      useUI.getState().toast(e.message || 'Não foi possível entrar.')
+      useUI.getState().toast(e.message || 'Não foi possível entrar.', 'error')
     } finally { setBusy(false) }
   }
 

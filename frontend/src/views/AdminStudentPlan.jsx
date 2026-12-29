@@ -8,6 +8,7 @@ import { allExercises, exName } from '../lib/exercises.js'
 import { clone, cloneRoutine, pruneWeek, customExUsedBy, newEntry, moveItem } from '../lib/adminPlan.js'
 import { confirmSheet } from '../sheets.jsx'
 import Icon from '../components/Icon.jsx'
+import { SkeletonRows } from '../components/Skeleton.jsx'
 import { Button } from '../components/ui.jsx'
 import { glyphOf, DEFAULT_GLYPH } from '../lib/glyphs.js'
 import { defaultOpenIds, toggleOpenId, readStoredOpen, storeOpen, openAllIds, closeAllIds, routineSets } from '../lib/accordion.js'
@@ -78,7 +79,7 @@ export default function AdminStudentPlan() {
   if (!me?.admin) return null
   if (error) return <div className="narrow"><div className="empty">{error}</div>
     <Button onClick={() => nav('/admin')}>Voltar aos alunos</Button></div>
-  if (!data) return <div className="narrow"><div className="empty">Carregando aluno…</div></div>
+  if (!data) return <div className="narrow"><SkeletonRows rows={5} /></div>
 
   const student = data.user
   const unit = data.unit || 'kg'
@@ -130,7 +131,7 @@ export default function AdminStudentPlan() {
       const r = { id: uid(), name: result.routine.name, emoji: DEFAULT_GLYPH, notes: result.routine.notes || '', ex: result.routine.ex }
       setRoutines(rs => [...rs, r]); setOpen([...openIds, r.id]); touch(); setAiText('')
       toast('Treino de IA criado para ' + student.name + '. Confira e salve.')
-    } catch (e) { toast(e.message || 'Não foi possível gerar o treino.') }
+    } catch (e) { toast(e.message || 'Não foi possível gerar o treino.', 'error') }
     finally { setAiBusy(false) }
   }
 
@@ -149,7 +150,7 @@ export default function AdminStudentPlan() {
       toast('Treino de ' + student.name + ' salvo e sincronizado.')
     } catch (e) {
       if (e.status === 409) setConflict(true)
-      toast(e.message || 'Não foi possível salvar.')
+      toast(e.message || 'Não foi possível salvar.', 'error')
     } finally { setBusy(false) }
   }
 

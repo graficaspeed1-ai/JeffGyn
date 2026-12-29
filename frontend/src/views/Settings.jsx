@@ -31,7 +31,7 @@ function ChangePasswordSheet({ close }) {
       close()
       toast('Senha trocada! Use a nova senha no site e no app.')
     } catch (e) {
-      toast(e.message || 'Não foi possível trocar a senha.')
+      toast(e.message || 'Não foi possível trocar a senha.', 'error')
     } finally { setBusy(false) }
   }
   return <>
@@ -333,12 +333,12 @@ function PushCard({ S, update, toast }) {
     try {
       if (!v) { await disablePush(); setOn(false); toast(t('Notifications off')) }
       else { await enablePush(); setOn(true); toast(t('Notifications on')) }
-    } catch (e) { toast(e.message || t('Could not change notification settings')) }
+    } catch (e) { toast(e.message || t('Could not change notification settings'), 'error') }
     setBusy(false)
   }
   const test = async () => {
     try { await sendTestPush(); toast(t('Test sent — should arrive any second')) }
-    catch (e) { toast(e.message || t('Test failed')) }
+    catch (e) { toast(e.message || t('Test failed'), 'error') }
   }
 
   if (!supported) return (

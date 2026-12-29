@@ -5,6 +5,7 @@ import { useUI } from '../store/useUI.js'
 import { api } from '../lib/api.js'
 import { fmtBRL, monthLabel, statusLabel, statusColor } from '../lib/billing.js'
 import Icon from '../components/Icon.jsx'
+import { SkeletonRows } from '../components/Skeleton.jsx'
 import { Button } from '../components/ui.jsx'
 
 // Tela do aluno: a própria mensalidade (valor, vencimento, status, histórico)
@@ -40,7 +41,7 @@ export default function MinhaConta() {
       const r = await api('/api/me/anamnesis', { method: 'PUT', body: JSON.stringify(form) })
       setSavedAt(r.anamnesis.updatedAt)
       toast('Anamnese salva. Seu personal já consegue ver.')
-    } catch (e) { toast(e.message || 'Não foi possível salvar a anamnese.') }
+    } catch (e) { toast(e.message || 'Não foi possível salvar a anamnese.', 'error') }
     finally { setBusy(false) }
   }
 
@@ -61,7 +62,7 @@ export default function MinhaConta() {
 
     <div className="card" style={{ marginBottom: 12 }}>
       <h2 style={{ margin: '0 0 6px' }}>Mensalidade</h2>
-      {billing === undefined && <div className="small muted">Carregando…</div>}
+      {billing === undefined && <SkeletonRows rows={2} />}
       {billing === null && <div className="small muted">
         {user?.local ? 'Entre na sua conta online para ver sua mensalidade.' : 'Seu personal ainda não cadastrou sua mensalidade.'}</div>}
       {billing && <>

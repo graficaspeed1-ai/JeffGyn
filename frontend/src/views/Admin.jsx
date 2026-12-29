@@ -7,6 +7,7 @@ import { fmtDate, fmtNum, fmtVol, fmtDur } from '../lib/format.js'
 import { workoutVolume, setsDone } from '../lib/history.js'
 import { confirmSheet } from '../sheets.jsx'
 import Icon from '../components/Icon.jsx'
+import { SkeletonRows } from '../components/Skeleton.jsx'
 import { Button, PasswordField } from '../components/ui.jsx'
 import { buildWorkoutDelivery } from '../lib/workoutDelivery.js'
 import { fmtBRL, monthLabel, statusLabel, statusColor, chargeText, whatsappLink, shiftMonth, thisMonth } from '../lib/billing.js'
@@ -31,22 +32,22 @@ function UserDetail({ id, onChanged, close }) {
   const [resetCode, setResetCode] = useState('')
   const nav = useNavigate()
   const toast = useUI(s => s.toast)
-  useEffect(() => { api('/api/admin/user?id=' + encodeURIComponent(id)).then(setD).catch(e => toast(e.message)) }, [id])
+  useEffect(() => { api('/api/admin/user?id=' + encodeURIComponent(id)).then(setD).catch(e => toast(e.message, 'error')) }, [id])
   // Hooks acima do retorno antecipado: useState depois do `if (!d)` fazia o
   // React lançar "rendered more hooks" quando os dados chegavam — e como a
   // sheet vive fora do ErrorBoundary, o app inteiro ia para a tela branca.
-  if (!d) return <div className="muted small">Loading…</div>
+  if (!d) return <SkeletonRows rows={3} />
   const u = d.user
   const resetPassword = () => {
     if (newPassword.length < 8) return toast('A nova senha precisa ter pelo menos 8 caracteres.')
     api('/api/admin/user/reset-password', { method: 'POST', body: JSON.stringify({ id: u.id, newPassword }) })
       .then(r => { setResetCode(r.recoveryCode || ''); setNewPassword(''); toast('Senha redefinida. Passe a senha nova ao aluno fora do app.') })
-      .catch(e => toast(e.message))
+      .catch(e => toast(e.message, 'error'))
   }
   const setDisabled = disabled => {
     api('/api/admin/user/disable', { method: 'POST', body: JSON.stringify({ id: u.id, disabled }) })
       .then(() => { toast(disabled ? 'User disabled' : 'User enabled'); onChanged(); close() })
-      .catch(e => toast(e.message))
+      .catch(e => toast(e.message, 'error'))
   }
   return <>
     <h3 className="capitalize">{u.name}</h3>
@@ -109,9 +110,9 @@ function InvitesCard({ invites, reload }) {
   const toast = useUI(s => s.toast)
   const gen = () => api('/api/admin/invites/new', { method: 'POST', body: '{}' })
     .then(({ invite }) => { navigator.clipboard?.writeText(invite.code).catch(() => {}); toast('Code ' + invite.code + ' created & copied'); reload() })
-    .catch(e => toast(e.message))
+    .catch(e => toast(e.message, 'error'))
   const revoke = code => api('/api/admin/invites/revoke', { method: 'POST', body: JSON.stringify({ code }) })
-    .then(() => { toast('Code revoked'); reload() }).catch(e => toast(e.message))
+    .then(() => { toast('Code revoked'); reload() }).catch(e => toast(e.message, 'error'))
   const open = (invites || []).filter(i => !i.usedBy)
   const used = (invites || []).filter(i => i.usedBy)
   return <div className="card">
@@ -150,7 +151,7 @@ function SendWorkoutCard({ users }) {
         body: JSON.stringify({ studentId: student.id, name: delivery.name, plan: delivery.plan }) })
       toast('Treino enviado para ' + student.name + '. Ele aceita no app dele.')
       setSelection('')
-    } catch (e) { toast(e.message || 'Não foi possível enviar o treino.') }
+    } catch (e) { toast(e.message || 'Não foi possível enviar o treino.', 'error') }
     finally { setBusy(false) }
   }
   return <div className="card" style={{ marginBottom: 12 }}>
@@ -190,7 +191,7 @@ function BillingCard() {
   const [amount, setAmount] = useState('')
   const [dueDay, setDueDay] = useState('10')
   const [whats, setWhats] = useState('')
-  const load = m => api('/api/admin/billing?month=' + m).then(setData).catch(e => toast(e.message))
+  const load = m => api('/api/admin/billing?month=' + m).then(setData).catch(e => toast(e.message, 'error'))
   useEffect(() => { load(month) }, [month])
   const openEdit = st => {
     setEditing(st.id)
@@ -203,14 +204,14 @@ function BillingCard() {
       await api('/api/admin/billing', { method: 'PUT',
         body: JSON.stringify({ studentId: st.id, amount, dueDay: Number(dueDay), whatsapp: whats }) })
       toast('Mensalidade de ' + st.name + ' salva.'); setEditing(''); load(month)
-    } catch (e) { toast(e.message || 'Não foi possível salvar.') }
+    } catch (e) { toast(e.message || 'Não foi possível salvar.', 'error') }
   }
   const togglePaid = async st => {
     try {
       await api('/api/admin/billing/payment', { method: 'POST',
         body: JSON.stringify({ studentId: st.id, month, status: st.billing.status === 'paid' ? 'pending' : 'paid' }) })
       load(month)
-    } catch (e) { toast(e.message || 'Não foi possível marcar.') }
+    } catch (e) { toast(e.message || 'Não foi possível marcar.', 'error') }
   }
   const charge = st => {
     const text = chargeText({ studentName: st.name, amountCents: st.billing.amountCents, dueDay: st.billing.dueDay, month })
@@ -232,7 +233,7 @@ function BillingCard() {
       <div className="tile"><div className="l">Recebido</div><div className="v" style={{ fontSize: '1rem', color: 'var(--green)' }}>{fmtBRL(data.totals.receivedCents)}</div></div>
       <div className="tile"><div className="l">Falta</div><div className="v" style={{ fontSize: '1rem' }}>{fmtBRL(data.totals.pendingCents)}</div></div>
     </div>}
-    {!data && <div className="small muted">Carregando…</div>}
+    {!data && <SkeletonRows rows={3} />}
     {data && !data.students.length && <div className="small muted">Nenhum aluno cadastrado ainda.</div>}
     {(data?.students || []).map(st => <div key={st.id} style={{ padding: '10px 2px', borderBottom: '1px solid var(--sep)', opacity: st.disabled ? .55 : 1 }}>
       <div className="row between" style={{ gap: 8, flexWrap: 'wrap' }}>
@@ -292,7 +293,7 @@ function AIKeyCard() {
     setProvider(r.activeProvider || 'openai')
     const active = providers.find(p => p.id === (r.activeProvider || 'openai'))
     setModel(r.models?.[r.activeProvider] || active?.model || 'gpt-4o-mini')
-  }).catch(e => toast(e.message))
+  }).catch(e => toast(e.message, 'error'))
   useEffect(() => { load() }, [])
   const choose = value => {
     setProvider(value)
@@ -307,7 +308,7 @@ function AIKeyCard() {
       const r = await api('/api/admin/settings/ai-keys', { method: 'PUT', body: JSON.stringify({ provider, apiKey: key.trim(), model: model.trim(), activate: true }) })
       setConfigured(r.configured || {}); setActiveProvider(provider); setKey('')
       toast('Chave salva com segurança e provedor ativado.')
-    } catch (e) { toast(e.message || 'Não foi possível salvar a chave.') }
+    } catch (e) { toast(e.message || 'Não foi possível salvar a chave.', 'error') }
     finally { setBusy(false) }
   }
   const activate = async () => {
@@ -316,7 +317,7 @@ function AIKeyCard() {
       const r = await api('/api/admin/settings/ai-keys', { method: 'PUT', body: JSON.stringify({ provider, activate: true, model: model.trim() }) })
       setConfigured(r.configured || {}); setActiveProvider(provider)
       toast('Provedor de IA ativado.')
-    } catch (e) { toast(e.message || 'Não foi possível ativar o provedor.') }
+    } catch (e) { toast(e.message || 'Não foi possível ativar o provedor.', 'error') }
     finally { setBusy(false) }
   }
   const remove = async () => {
@@ -326,7 +327,7 @@ function AIKeyCard() {
       setConfigured(r.configured || {}); setKey('')
       if (activeProvider === provider) setActiveProvider(r.activeProvider || 'openai')
       toast('Chave removida.')
-    } catch (e) { toast(e.message || 'Não foi possível remover a chave.') }
+    } catch (e) { toast(e.message || 'Não foi possível remover a chave.', 'error') }
     finally { setBusy(false) }
   }
   return <div className="card" style={{ marginBottom: 12 }}>
@@ -362,7 +363,7 @@ export default function Admin() {
   const [inviteOnly, setInviteOnly] = useState(false)
   const [search, setSearch] = useState('')
 
-  const loadUsers = () => api('/api/admin/users').then(d => { setUsers(d.users); setInviteOnly(d.invite_only) }).catch(e => toast(e.message || 'Failed to load'))
+  const loadUsers = () => api('/api/admin/users').then(d => { setUsers(d.users); setInviteOnly(d.invite_only) }).catch(e => toast(e.message || 'Failed to load', 'error'))
   const loadInvites = () => api('/api/admin/invites').then(d => setInvites(d.invites)).catch(() => {})
   // poll every 15s so the "training now" section stays live without a manual refresh
   useEffect(() => { if (!user?.admin) return; loadUsers(); loadInvites(); const iv = setInterval(loadUsers, 15000); return () => clearInterval(iv) }, [])
@@ -388,6 +389,7 @@ export default function Admin() {
       <div className="tile"><div className="l">Disabled</div><div className="v">{users ? disabledCount : '—'}</div></div>
     </div>
 
+    {!users && <div className="card" style={{ marginBottom: 12 }}><SkeletonRows rows={4} /></div>}
     {liveUsers.length > 0 && <div className="card" style={{ borderColor: 'var(--acc)' }}>
       <h2 className="row" style={{ margin: '0 0 8px', gap: 6 }}><Icon name="dot" style={{ fontSize: 10, color: 'var(--green)' }} />Training now</h2>
       {liveUsers.map(u => <div key={u.id} className="row between" style={{ padding: '8px 2px', borderBottom: '1px solid var(--sep)' }} onClick={() => openUser(u.id)}>
