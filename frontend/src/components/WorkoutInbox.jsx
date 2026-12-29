@@ -40,7 +40,7 @@ export default function WorkoutInbox() {
       setDeliveries(list => list.filter(d => d.id !== current.id))
       if (action === 'accept') { await pullState(); toast('Treino aceito e adicionado ao seu plano.') }
       else toast('Treino recusado. Nada mudou no seu plano.')
-    } catch (e) { toast(e.message || 'Não foi possível responder agora.') }
+    } catch (e) { toast(e.message || 'Não foi possível responder agora.', 'error') }
     finally { setBusy(false) }
   }
 
