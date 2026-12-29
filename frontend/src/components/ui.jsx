@@ -322,12 +322,21 @@ function require_ui() {
 
 /* ============================ buttons ============================ */
 
-export function Button({ variant = 'plain', size, icon, trailingIcon, children, className = '', ...rest }) {
+// Erro de validação junto do campo (não em toast longe da causa).
+export function FieldError({ children }) {
+  if (!children) return null
+  return <div className="field-error" role="alert">{children}</div>
+}
+
+// busy: o toque já foi reconhecido (:active em 100ms) e o botão mostra que
+// está trabalhando sem travar a tela — spinner + aria-busy, clique bloqueado.
+export function Button({ variant = 'plain', size, icon, trailingIcon, busy = false, disabled, children, className = '', ...rest }) {
   return (
-    <button className={`btn ${variant}${size ? ' ' + size : ''} ${className}`} {...rest}>
-      {icon && <Icon name={icon} />}
+    <button className={`btn ${variant}${size ? ' ' + size : ''} ${className}`}
+      disabled={disabled || busy} aria-busy={busy || undefined} {...rest}>
+      {busy ? <span className="btn-spin" aria-hidden="true" /> : icon && <Icon name={icon} />}
       {children && <span>{children}</span>}
-      {trailingIcon && <Icon name={trailingIcon} />}
+      {!busy && trailingIcon && <Icon name={trailingIcon} />}
     </button>
   )
 }
