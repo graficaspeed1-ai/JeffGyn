@@ -4,6 +4,7 @@ import { localTZ } from '../lib/format.js'
 import { registerCustom } from '../lib/exercises.js'
 import { DEMO, DEMO_SEEDED } from '../lib/demo.js'
 import { MOBILE, nativeLoad, nativeSave, syncReminder } from '../lib/mobile.js'
+import { retryDelayMs } from '../lib/sync.js'
 
 const KEY = 'gym_state_v1'
 export const DEF = {
@@ -44,6 +45,10 @@ const hasData = st => !!((st.workouts || []).length || (st.routines || []).lengt
 export const useStore = create((set, get) => {
   let pushTm = null
   let saveTm = null
+  let retryTm = null
+  let retryAttempt = 0
+  let pushing = false
+  let pushQueued = false
 
   // Mobile build: mirror the state into a file in the app's data directory (survives WebView
   // storage eviction) and keep the native reminder schedule in step with the weekly plan.
@@ -58,7 +63,10 @@ export const useStore = create((set, get) => {
     try { localStorage.setItem(KEY, JSON.stringify(S)) } catch (e) { /* quota/private mode: keep running in memory */ }
     set({ S })
     if (MOBILE) nativePersist()
-    if (push && get().user) {
+    if (push && get().user && !isLocalUser(get().user)) {
+      // Interface otimista: já está salvo no aparelho e na tela; o indicador
+      // mostra "sincronizando" e o servidor confirma depois.
+      if (get().syncStatus !== 'syncing') set({ syncStatus: 'pending' })
       clearTimeout(pushTm)
       pushTm = setTimeout(() => get().pushState(), 1500)
     }
@@ -82,6 +90,12 @@ export const useStore = create((set, get) => {
     }
   })
 
+  // Voltou a internet: tenta sincronizar o que ficou pendente, sem esperar
+  // a próxima alteração nem o próximo login.
+  window.addEventListener('online', () => {
+    if (localStorage.getItem('gym_dirty') === '1') get().pushState()
+  })
+
   // Everything a sign-out leaves behind on this device, whichever way it was triggered.
   const clearLocalSession = () => { clearSessionToken()
     get().setUser(null)
@@ -96,6 +110,8 @@ export const useStore = create((set, get) => {
     S: (() => { const s = loadState(); registerCustom(s.customEx); return s })(),
     user: (() => { try { return JSON.parse(localStorage.getItem('gym_user')) || null } catch { return null } })(),
     ready: false,
+    syncStatus: 'idle', // idle | pending | syncing | error
+    lastSyncAt: null,
 
     // Mutate a draft of S via producer fn, then persist + schedule sync.
     update(mut, push = true) {
@@ -127,10 +143,31 @@ export const useStore = create((set, get) => {
     async pushState() {
       if (!get().user || isLocalUser(get().user)) return
       clearTimeout(pushTm)
-      try { await api('/api/data', { method: 'PUT', body: JSON.stringify({ state: get().S }) }); localStorage.removeItem('gym_dirty') }
-      catch (e) {
-        if (e.status === 409) { localStorage.removeItem('gym_dirty'); await get().pullState() }
-        else localStorage.setItem('gym_dirty', '1')
+      if (pushing) { pushQueued = true; return }
+      pushing = true
+      set({ syncStatus: 'syncing' })
+      try {
+        await api('/api/data', { method: 'PUT', body: JSON.stringify({ state: get().S }) })
+        localStorage.removeItem('gym_dirty')
+        retryAttempt = 0
+        clearTimeout(retryTm); retryTm = null
+        set({ syncStatus: 'idle', lastSyncAt: Date.now() })
+      } catch (e) {
+        if (e.status === 409) {
+          localStorage.removeItem('gym_dirty')
+          set({ syncStatus: 'idle' })
+          await get().pullState()
+        } else {
+          // Não desfaz nada na tela: o dado continua salvo no aparelho,
+          // o indicador avisa e a nova tentativa é automática (5s→60s).
+          localStorage.setItem('gym_dirty', '1')
+          set({ syncStatus: 'error' })
+          clearTimeout(retryTm)
+          retryTm = setTimeout(() => get().pushState(), retryDelayMs(retryAttempt++))
+        }
+      } finally {
+        pushing = false
+        if (pushQueued) { pushQueued = false; get().pushState() }
       }
     },
     async pullState() { if (isLocalUser(get().user)) return
