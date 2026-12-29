@@ -9,7 +9,7 @@ import { accountWhereText } from '../lib/onboarding.js'
 import { pushSupported, enablePush, disablePush, sendTestPush } from '../lib/push.js'
 import { wakeLockSupported } from '../lib/wakelock.js'
 import { t, LANGS, INSTR_LANGS } from '../lib/i18n.js'
-import { DEMO, REPO } from '../lib/demo.js'
+import { DEMO } from '../lib/demo.js'
 import { MOBILE, shareExport, syncReminder } from '../lib/mobile.js'
 import { loadStarterPlan, confirmSheet, importFromApp } from '../sheets.jsx'
 import Icon from '../components/Icon.jsx'
@@ -115,8 +115,6 @@ export default function Settings() {
         {user?.admin && !user.local && <Row icon="wrench" iconTint="var(--indigo)" title="Administrar alunos e treinos" subtitle="Editar fichas e plano semanal de cada aluno" accessory="chevron" onClick={() => nav('/admin')} />}
         {user && !user.local && <Row icon="lock" iconTint="var(--grey)" title="Trocar senha" subtitle={user.email || 'Sua conta'} accessory="chevron" onClick={() => useUI.getState().openSheet(close => <ChangePasswordSheet close={close} />)} />}
         <Row icon="lock" iconTint="var(--acc)" title={t('All data stays on this phone')} subtitle={t('Faça backups regularmente usando a opção Exportar abaixo.')} />
-        <Row icon="rocket" iconTint="var(--indigo)" title={t('Self-host openGym')} subtitle={t('Acesso seguro e sincronização entre seus dispositivos.')} accessory="chevron"
-          onClick={() => window.open(REPO, '_blank', 'noopener')} />
         {(!user || user.local) && <Row icon="rocket" iconTint="var(--indigo)" title="Entrar na sua conta" subtitle="Para seu treino ficar salvo na conta, seu treinador conseguir ver e você entrar de outro aparelho." accessory="chevron"
           onClick={() => confirmSheet({ title: 'Entrar na sua conta?', message: 'Você sai da conta salva neste aparelho e vai para a tela de login. Seu treino NÃO é apagado: continua guardado aqui e passa para a conta que entrar — aí seu treinador consegue ver.', confirmText: 'Ir para o login', onConfirm: async () => { await signOut(); nav('/home') } })} />}
         {user && <Row icon="signOut" iconTint="var(--red)" title="Sair" subtitle={user.local ? 'Sai sem apagar o treino salvo neste aparelho.' : 'Guarda seu treino na sua conta e sai neste aparelho.'} danger
@@ -125,8 +123,6 @@ export default function Settings() {
         <Row icon="sparkles" iconTint="var(--acc)" title={t('You’re in the demo')} subtitle={t('Example data, stored only in this browser — change anything you like.')} />
         <Row icon="reset" iconTint="var(--blue)" title={t('Reset demo data')} accessory="chevron"
           onClick={() => confirmSheet({ title: t('Reset demo data?'), message: t('Puts the example plan, workouts and weigh-ins back the way they started.'), confirmText: t('Reset'), onConfirm: () => { resetDemo(); nav('/home'); toast(t('Demo data reset')) } })} />
-        <Row icon="rocket" iconTint="var(--indigo)" title={t('Self-host openGym')} subtitle={t('Passkey sign-in, sync across your devices, your own data.')} accessory="chevron"
-          onClick={() => window.open(REPO, '_blank', 'noopener')} />
       </> : user ? <>
         <Row icon="personCircle" iconTint="var(--grey)" title={user.name} subtitle={(user.email ? user.email + ' · ' : '') + accountWhereText(user)} />
         {user.admin && <Row icon="wrench" iconTint="var(--indigo)" title={t('Admin dashboard')} accessory="chevron" onClick={() => nav('/admin')} />}
