@@ -5,7 +5,8 @@ import { t } from '../lib/i18n.js'
 import { inviteField, inviteMissingMessage, inviteRejectedMessage } from '../lib/onboarding.js'
 import { useState, useEffect, useRef } from 'react'
 import Icon from '../components/Icon.jsx'
-import { Button, PasswordField } from '../components/ui.jsx'
+import { Button, PasswordField, FieldError } from '../components/ui.jsx'
+import { emailError, nameError, passwordError, confirmError, requiredError } from '../lib/validate.js'
 
 function RegisterSheet({ close, initialEmail = '' }) {
   const { setUser, pushState, pullState } = useStore()
@@ -17,6 +18,8 @@ function RegisterSheet({ close, initialEmail = '' }) {
   const [code, setCode] = useState('')
   const [inviteOnly, setInviteOnly] = useState(null) // null = ainda não sabemos se o código é obrigatório
   const [busy, setBusy] = useState(false)
+  const [touched, setTouched] = useState({})
+  const touch = k => setTouched(t => ({ ...t, [k]: true }))
   const nameRef = useRef(null); const emailRef = useRef(null)
   const passwordRef = useRef(null); const confirmRef = useRef(null); const codeRef = useRef(null)
 
@@ -32,7 +35,8 @@ function RegisterSheet({ close, initialEmail = '' }) {
     const password = (passwordRef.current?.value ?? '').normalize('NFC')
     const confirm = (confirmRef.current?.value ?? '').normalize('NFC')
     const code = (codeRef.current?.value ?? '').trim().toUpperCase()
-    if (password !== confirm) return useUI.getState().toast('As senhas não conferem.')
+    setTouched({ name: true, email: true, password: true, confirm: true })
+    if (nameError(name) || emailError(email) || passwordError(password) || confirmError(password, confirm)) return
     const missingInvite = inviteMissingMessage(inviteOnly, code)
     if (missingInvite) return useUI.getState().toast(missingInvite)
     setBusy(true)
@@ -87,18 +91,22 @@ function RegisterSheet({ close, initialEmail = '' }) {
       Cadastre seu nome, e-mail e uma senha. Você usará esses dados para entrar no JeffGyn.
       Com a conta criada, seu treino fica salvo nela e seu treinador consegue ver. Se a conexão falhar, a conta é criada só neste aparelho e seu treinador não vê seu treino.
     </div>
-    <input ref={nameRef} className="input" name="name" placeholder="Nome completo" maxLength={40} autoComplete="name" value={name} onChange={e => setName(e.target.value)} />
+    <input ref={nameRef} className="input" name="name" placeholder="Nome completo" maxLength={40} autoComplete="name" value={name} onChange={e => setName(e.target.value)} onBlur={() => touch('name')} aria-invalid={touched.name && !!nameError(name)} />
+    {touched.name && <FieldError>{nameError(name)}</FieldError>}
     <div style={{ height: 10 }} />
-    <input ref={emailRef} className="input" type="email" name="email" placeholder="E-mail" autoComplete="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={email} onChange={e => setEmail(e.target.value)} />
+    <input ref={emailRef} className="input" type="email" name="email" placeholder="E-mail" autoComplete="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={email} onChange={e => setEmail(e.target.value)} onBlur={() => touch('email')} aria-invalid={touched.email && !!emailError(email)} />
+    {touched.email && <FieldError>{emailError(email)}</FieldError>}
     <div style={{ height: 10 }} />
-    <PasswordField inputRef={passwordRef} name="password" placeholder="Crie uma senha (mín. 8 caracteres)" autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} />
+    <PasswordField inputRef={passwordRef} name="password" placeholder="Crie uma senha (mín. 8 caracteres)" autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} onBlur={() => touch('password')} aria-invalid={touched.password && !!passwordError(password)} />
+    {touched.password && <FieldError>{passwordError(password)}</FieldError>}
     <div style={{ height: 10 }} />
-    <PasswordField inputRef={confirmRef} name="confirm-password" placeholder="Confirme a senha" autoComplete="new-password" value={confirm} onChange={e => setConfirm(e.target.value)} showLabel="Mostrar confirmação da senha" hideLabel="Ocultar confirmação da senha" />
+    <PasswordField inputRef={confirmRef} name="confirm-password" placeholder="Confirme a senha" autoComplete="new-password" value={confirm} onChange={e => setConfirm(e.target.value)} onBlur={() => touch('confirm')} aria-invalid={touched.confirm && !!confirmError(password, confirm)} showLabel="Mostrar confirmação da senha" hideLabel="Ocultar confirmação da senha" />
+    {touched.confirm && <FieldError>{confirmError(password, confirm)}</FieldError>}
     <div style={{ height: 10 }} />
     <input ref={codeRef} className="input" placeholder={inviteField(inviteOnly).placeholder} maxLength={40} autoCapitalize="characters" autoCorrect="off" spellCheck={false} value={code} onChange={e => setCode(e.target.value.toUpperCase())} />
     <div className="dim small" style={{ marginTop: 6, lineHeight: 1.5 }}>{inviteField(inviteOnly).help}</div>
     <div style={{ height: 14 }} />
-    <Button variant="primary" onClick={submit} disabled={busy}>{busy ? 'Criando conta…' : 'Criar minha conta'}</Button>
+    <Button variant="primary" onClick={submit} busy={busy}>{busy ? 'Criando conta…' : 'Criar minha conta'}</Button>
     <div className="dim small" style={{ marginTop: 12 }}>Use uma senha exclusiva e não compartilhe seus dados de acesso.</div>
   </>
 }
@@ -111,6 +119,8 @@ function RecoverSheet({ close, initialEmail = '' }) {
   const [confirm, setConfirm] = useState('')
   const [newCode, setNewCode] = useState('')
   const [busy, setBusy] = useState(false)
+  const [touched, setTouched] = useState({})
+  const touch = k => setTouched(t => ({ ...t, [k]: true }))
   const emailRef = useRef(null); const codeRef = useRef(null)
   const passwordRef = useRef(null); const confirmRef = useRef(null)
 
@@ -120,7 +130,8 @@ function RecoverSheet({ close, initialEmail = '' }) {
     const recoveryCode = (codeRef.current?.value ?? '').trim()
     const password = (passwordRef.current?.value ?? '').normalize('NFC')
     const confirm = (confirmRef.current?.value ?? '').normalize('NFC')
-    if (password !== confirm) return useUI.getState().toast('As senhas não conferem.')
+    setTouched({ email: true, code: true, password: true, confirm: true })
+    if (emailError(email) || requiredError(recoveryCode, 'o código de recuperação') || passwordError(password) || confirmError(password, confirm)) return
     setBusy(true)
     try {
       const result = await api('/api/auth/recover', {
@@ -156,15 +167,19 @@ function RecoverSheet({ close, initialEmail = '' }) {
       Informe seu e-mail, o código de recuperação que você guardou no cadastro e uma senha nova.
       Se não tiver o código, peça ao administrador para redefinir sua senha.
     </div>
-    <input ref={emailRef} className="input" type="email" name="email" placeholder="E-mail" autoComplete="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={email} onChange={e => setEmail(e.target.value)} />
+    <input ref={emailRef} className="input" type="email" name="email" placeholder="E-mail" autoComplete="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={email} onChange={e => setEmail(e.target.value)} onBlur={() => touch('email')} aria-invalid={touched.email && !!emailError(email)} />
+    {touched.email && <FieldError>{emailError(email)}</FieldError>}
     <div style={{ height: 10 }} />
-    <input ref={codeRef} className="input" placeholder="Código de recuperação" maxLength={40} autoCapitalize="characters" autoCorrect="off" spellCheck={false} value={code} onChange={e => setCode(e.target.value.toUpperCase())} />
+    <input ref={codeRef} className="input" placeholder="Código de recuperação" maxLength={40} autoCapitalize="characters" autoCorrect="off" spellCheck={false} value={code} onChange={e => setCode(e.target.value.toUpperCase())} onBlur={() => touch('code')} aria-invalid={touched.code && !!requiredError(code, 'o código de recuperação')} />
+    {touched.code && <FieldError>{requiredError(code, 'o código de recuperação')}</FieldError>}
     <div style={{ height: 10 }} />
-    <PasswordField inputRef={passwordRef} name="new-password" placeholder="Nova senha (mín. 8 caracteres)" autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} />
+    <PasswordField inputRef={passwordRef} name="new-password" placeholder="Nova senha (mín. 8 caracteres)" autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} onBlur={() => touch('password')} aria-invalid={touched.password && !!passwordError(password)} />
+    {touched.password && <FieldError>{passwordError(password)}</FieldError>}
     <div style={{ height: 10 }} />
-    <PasswordField inputRef={confirmRef} name="confirm-new-password" placeholder="Confirme a nova senha" autoComplete="new-password" value={confirm} onChange={e => setConfirm(e.target.value)} showLabel="Mostrar confirmação da senha" hideLabel="Ocultar confirmação da senha" />
+    <PasswordField inputRef={confirmRef} name="confirm-new-password" placeholder="Confirme a nova senha" autoComplete="new-password" value={confirm} onChange={e => setConfirm(e.target.value)} onBlur={() => touch('confirm')} aria-invalid={touched.confirm && !!confirmError(password, confirm)} showLabel="Mostrar confirmação da senha" hideLabel="Ocultar confirmação da senha" />
+    {touched.confirm && <FieldError>{confirmError(password, confirm)}</FieldError>}
     <div style={{ height: 14 }} />
-    <Button variant="primary" onClick={submit} disabled={busy}>{busy ? 'Redefinindo…' : 'Redefinir minha senha'}</Button>
+    <Button variant="primary" onClick={submit} busy={busy}>{busy ? 'Redefinindo…' : 'Redefinir minha senha'}</Button>
   </>
 }
 
@@ -173,6 +188,8 @@ export default function Login() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
+  const [touched, setTouched] = useState({})
+  const touch = k => setTouched(t => ({ ...t, [k]: true }))
   const emailRef = useRef(null); const passwordRef = useRef(null)
 
   const enterLocal = async (email, password) => {
@@ -186,6 +203,8 @@ export default function Login() {
     // Valor real dos campos (autofill do Android pode não atualizar o estado).
     const email = (emailRef.current?.value ?? '').trim().toLowerCase()
     const password = (passwordRef.current?.value ?? '').normalize('NFC')
+    setTouched({ email: true, password: true })
+    if (emailError(email) || !password) return
     setBusy(true)
     try {
       const result = await api('/api/auth/login', {
@@ -234,11 +253,13 @@ export default function Login() {
     <div className="narrow" style={wrap}>
       {head}
       <div className="muted" style={{ marginBottom: 24 }}>Seus treinos. Seus pesos. Seu perfil.</div>
-      <input ref={emailRef} className="input" type="email" name="email" placeholder="Seu e-mail" autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={email} onChange={e => setEmail(e.target.value)} onKeyDown={e => e.key === 'Enter' && signIn()} />
+      <input ref={emailRef} className="input" type="email" name="email" placeholder="Seu e-mail" autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={email} onChange={e => setEmail(e.target.value)} onBlur={() => touch('email')} aria-invalid={touched.email && !!emailError(email)} onKeyDown={e => e.key === 'Enter' && signIn()} />
+      {touched.email && <FieldError>{emailError(email)}</FieldError>}
       <div style={{ height: 10 }} />
-      <PasswordField inputRef={passwordRef} name="password" placeholder="Sua senha" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} onKeyDown={e => e.key === 'Enter' && signIn()} />
+      <PasswordField inputRef={passwordRef} name="password" placeholder="Sua senha" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} onBlur={() => touch('password')} aria-invalid={touched.password && !password} onKeyDown={e => e.key === 'Enter' && signIn()} />
+      {touched.password && !password && <FieldError>Informe a senha.</FieldError>}
       <div style={{ height: 14 }} />
-      <Button variant="primary" icon="person" onClick={signIn} disabled={busy}>{busy ? 'Entrando…' : 'Entrar com e-mail e senha'}</Button>
+      <Button variant="primary" icon="person" onClick={signIn} busy={busy}>{busy ? 'Entrando…' : 'Entrar com e-mail e senha'}</Button>
       <div style={{ height: 10 }} />
       <Button icon="sparkles" onClick={() => useUI.getState().openSheet(close => <RegisterSheet close={close} initialEmail={(emailRef.current?.value ?? '').trim().toLowerCase()} />)}>Criar conta de aluno</Button>
       <div style={{ height: 6 }} />

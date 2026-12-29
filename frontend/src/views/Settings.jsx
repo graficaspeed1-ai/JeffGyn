@@ -13,18 +13,23 @@ import { DEMO, REPO } from '../lib/demo.js'
 import { MOBILE, shareExport, syncReminder } from '../lib/mobile.js'
 import { loadStarterPlan, confirmSheet, importFromApp } from '../sheets.jsx'
 import Icon from '../components/Icon.jsx'
-import { Section, Row, SelectRow, Switch, Segmented, Button, TextField, PasswordField } from '../components/ui.jsx'
+import { Section, Row, SelectRow, Switch, Segmented, Button, TextField, PasswordField, FieldError } from '../components/ui.jsx'
+import { passwordError, confirmError } from '../lib/validate.js'
 
 function ChangePasswordSheet({ close }) {
   const toast = useUI(s => s.toast)
   const [busy, setBusy] = useState(false)
+  const [cur, setCur] = useState(''); const [newPw, setNewPw] = useState(''); const [conf, setConf] = useState('')
+  const [touched, setTouched] = useState({})
+  const touch = k => setTouched(t => ({ ...t, [k]: true }))
   const curRef = useRef(null); const newRef = useRef(null); const confRef = useRef(null)
   const submit = async () => {
     if (busy) return
     const currentPassword = (curRef.current?.value ?? '').normalize('NFC')
     const newPassword = (newRef.current?.value ?? '').normalize('NFC')
     const confirm = (confRef.current?.value ?? '').normalize('NFC')
-    if (newPassword !== confirm) return toast('As senhas novas não conferem.')
+    setTouched({ cur: true, newPw: true, conf: true })
+    if (!currentPassword || passwordError(newPassword) || confirmError(newPassword, confirm)) return
     setBusy(true)
     try {
       await api('/api/auth/change-password', { method: 'POST', body: JSON.stringify({ currentPassword, newPassword }) })
@@ -37,13 +42,16 @@ function ChangePasswordSheet({ close }) {
   return <>
     <h3>trocar senha</h3>
     <div className="muted small" style={{ marginBottom: 14 }}>Informe a senha atual e a nova. As outras sessões serão encerradas.</div>
-    <PasswordField inputRef={curRef} name="current-password" placeholder="Senha atual" autoComplete="current-password" />
+    <PasswordField inputRef={curRef} name="current-password" placeholder="Senha atual" autoComplete="current-password" value={cur} onChange={e => setCur(e.target.value)} onBlur={() => touch('cur')} aria-invalid={touched.cur && !cur} />
+    {touched.cur && !cur && <FieldError>Informe a senha atual.</FieldError>}
     <div style={{ height: 10 }} />
-    <PasswordField inputRef={newRef} name="new-password" placeholder="Nova senha (mín. 8 caracteres)" autoComplete="new-password" />
+    <PasswordField inputRef={newRef} name="new-password" placeholder="Nova senha (mín. 8 caracteres)" autoComplete="new-password" value={newPw} onChange={e => setNewPw(e.target.value)} onBlur={() => touch('newPw')} aria-invalid={touched.newPw && !!passwordError(newPw)} />
+    {touched.newPw && <FieldError>{passwordError(newPw)}</FieldError>}
     <div style={{ height: 10 }} />
-    <PasswordField inputRef={confRef} name="confirm-new-password" placeholder="Confirme a nova senha" autoComplete="new-password" showLabel="Mostrar confirmação da senha" hideLabel="Ocultar confirmação da senha" />
+    <PasswordField inputRef={confRef} name="confirm-new-password" placeholder="Confirme a nova senha" autoComplete="new-password" value={conf} onChange={e => setConf(e.target.value)} onBlur={() => touch('conf')} aria-invalid={touched.conf && !!confirmError(newPw, conf)} showLabel="Mostrar confirmação da senha" hideLabel="Ocultar confirmação da senha" />
+    {touched.conf && <FieldError>{confirmError(newPw, conf)}</FieldError>}
     <div style={{ height: 14 }} />
-    <Button variant="primary" onClick={submit} disabled={busy}>{busy ? 'Trocando…' : 'Trocar senha'}</Button>
+    <Button variant="primary" onClick={submit} busy={busy}>{busy ? 'Trocando…' : 'Trocar senha'}</Button>
   </>
 }
 

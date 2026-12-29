@@ -295,7 +295,7 @@ export default function AdminStudentPlan() {
         {aiBusy ? 'Criando treino…' : 'Gerar treino com IA'}</Button>
     </div>
 
-    <Button block variant="primary" icon="check" disabled={busy || !dirty} onClick={save}>
+    <Button block variant="primary" icon="check" busy={busy} disabled={!dirty} onClick={save}>
       {busy ? 'Salvando…' : dirty ? 'Salvar e sincronizar com o aluno' : 'Tudo salvo'}</Button>
     <div className="small dim" style={{ textAlign: 'center', marginTop: 8 }}>
       Ao salvar, o plano novo aparece no app de {student.name} na próxima abertura ou sincronização.

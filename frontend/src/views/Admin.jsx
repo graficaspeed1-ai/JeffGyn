@@ -8,7 +8,8 @@ import { workoutVolume, setsDone } from '../lib/history.js'
 import { confirmSheet } from '../sheets.jsx'
 import Icon from '../components/Icon.jsx'
 import { SkeletonRows } from '../components/Skeleton.jsx'
-import { Button, PasswordField } from '../components/ui.jsx'
+import { Button, PasswordField, FieldError } from '../components/ui.jsx'
+import { passwordError, moneyError, dueDayError, whatsappError, formatWhatsapp } from '../lib/validate.js'
 import { buildWorkoutDelivery } from '../lib/workoutDelivery.js'
 import { fmtBRL, monthLabel, statusLabel, statusColor, chargeText, whatsappLink, shiftMonth, thisMonth } from '../lib/billing.js'
 
@@ -29,6 +30,8 @@ const dur = ms => { const m = Math.max(0, Math.floor(ms / 60000)); return m < 60
 function UserDetail({ id, onChanged, close }) {
   const [d, setD] = useState(null)
   const [newPassword, setNewPassword] = useState('')
+  const [pwTouched, setPwTouched] = useState(false)
+  const [pwBusy, setPwBusy] = useState(false)
   const [resetCode, setResetCode] = useState('')
   const nav = useNavigate()
   const toast = useUI(s => s.toast)
@@ -39,10 +42,13 @@ function UserDetail({ id, onChanged, close }) {
   if (!d) return <SkeletonRows rows={3} />
   const u = d.user
   const resetPassword = () => {
-    if (newPassword.length < 8) return toast('A nova senha precisa ter pelo menos 8 caracteres.')
+    setPwTouched(true)
+    if (passwordError(newPassword) || pwBusy) return
+    setPwBusy(true)
     api('/api/admin/user/reset-password', { method: 'POST', body: JSON.stringify({ id: u.id, newPassword }) })
-      .then(r => { setResetCode(r.recoveryCode || ''); setNewPassword(''); toast('Senha redefinida. Passe a senha nova ao aluno fora do app.') })
+      .then(r => { setResetCode(r.recoveryCode || ''); setNewPassword(''); setPwTouched(false); toast('Senha redefinida. Passe a senha nova ao aluno fora do app.') })
       .catch(e => toast(e.message, 'error'))
+      .finally(() => setPwBusy(false))
   }
   const setDisabled = disabled => {
     api('/api/admin/user/disable', { method: 'POST', body: JSON.stringify({ id: u.id, disabled }) })
@@ -74,8 +80,9 @@ function UserDetail({ id, onChanged, close }) {
     <div className="dim small" style={{ marginBottom: 8, lineHeight: 1.5 }}>
       Define uma senha nova para este aluno e encerra as sessões dele. Combine a senha fora do app e peça para ele trocar depois.
     </div>
-    <PasswordField placeholder="Nova senha do aluno (mín. 8)" autoComplete="new-password" value={newPassword} onChange={e => setNewPassword(e.target.value)} />
-    <button className="btn" style={{ margin: '10px 0 4px' }} onClick={resetPassword}>Redefinir senha</button>
+    <PasswordField placeholder="Nova senha do aluno (mín. 8)" autoComplete="new-password" value={newPassword} onChange={e => setNewPassword(e.target.value)} onBlur={() => setPwTouched(true)} aria-invalid={pwTouched && !!passwordError(newPassword)} />
+    {pwTouched && <FieldError>{passwordError(newPassword)}</FieldError>}
+    <Button style={{ margin: '10px 0 4px' }} onClick={resetPassword} busy={pwBusy}>{pwBusy ? 'Redefinindo…' : 'Redefinir senha'}</Button>
     {resetCode && <div className="dim small" style={{ marginTop: 8, lineHeight: 1.6 }}>
       Novo código de recuperação do aluno (aparece só agora, passe para ele guardar): <strong style={{ userSelect: 'all' }}>{resetCode}</strong>
     </div>}
@@ -174,7 +181,7 @@ function SendWorkoutCard({ users }) {
     {student && delivery && <div className="small" style={{ marginBottom: 10 }}>
       <b>Revisar:</b> enviar <b>{delivery.name}</b> ({delivery.plan.routines.length} ficha(s)) para <b>{student.name}</b>.
       Nada muda no plano dele até ele aceitar.</div>}
-    <Button block variant="primary" icon="check" disabled={busy || !student || !delivery} onClick={send}>
+    <Button block variant="primary" icon="check" busy={busy} disabled={!student || !delivery} onClick={send}>
       {busy ? 'Enviando…' : 'Enviar treino'}</Button>
   </div>
 }
@@ -191,27 +198,43 @@ function BillingCard() {
   const [amount, setAmount] = useState('')
   const [dueDay, setDueDay] = useState('10')
   const [whats, setWhats] = useState('')
+  const [touched, setTouched] = useState({})
+  const [savingId, setSavingId] = useState('')
+  const touch = k => setTouched(t => ({ ...t, [k]: true }))
   const load = m => api('/api/admin/billing?month=' + m).then(setData).catch(e => toast(e.message, 'error'))
   useEffect(() => { load(month) }, [month])
   const openEdit = st => {
+    setTouched({})
     setEditing(st.id)
     setAmount(st.billing ? String(st.billing.amountCents / 100).replace('.', ',') : '')
     setDueDay(String(st.billing?.dueDay || 10))
     setWhats(st.billing?.whatsapp || '')
   }
   const save = async st => {
+    setTouched({ amount: true, dueDay: true, whats: true })
+    if (moneyError(amount) || dueDayError(dueDay) || whatsappError(whats) || savingId) return
+    setSavingId(st.id)
     try {
       await api('/api/admin/billing', { method: 'PUT',
         body: JSON.stringify({ studentId: st.id, amount, dueDay: Number(dueDay), whatsapp: whats }) })
       toast('Mensalidade de ' + st.name + ' salva.'); setEditing(''); load(month)
     } catch (e) { toast(e.message || 'Não foi possível salvar.', 'error') }
+    finally { setSavingId('') }
   }
   const togglePaid = async st => {
+    // Interface otimista: marca na hora; se o servidor recusar, volta atrás e avisa.
+    const next = st.billing.status === 'paid' ? 'pending' : 'paid'
+    const before = data
+    setData(d => d && ({ ...d, students: d.students.map(x => x.id === st.id
+      ? { ...x, billing: { ...x.billing, status: next } } : x) }))
     try {
       await api('/api/admin/billing/payment', { method: 'POST',
-        body: JSON.stringify({ studentId: st.id, month, status: st.billing.status === 'paid' ? 'pending' : 'paid' }) })
+        body: JSON.stringify({ studentId: st.id, month, status: next }) })
       load(month)
-    } catch (e) { toast(e.message || 'Não foi possível marcar.', 'error') }
+    } catch (e) {
+      setData(before)
+      toast(e.message || 'Não foi possível marcar. Voltou ao que estava.', 'error')
+    }
   }
   const charge = st => {
     const text = chargeText({ studentName: st.name, amountCents: st.billing.amountCents, dueDay: st.billing.dueDay, month })
@@ -257,15 +280,18 @@ function BillingCard() {
         <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
           <label className="small" style={{ flex: '1 1 110px' }}>Valor (R$)
             <input className="input" inputMode="decimal" placeholder="Ex.: 120,00" value={amount}
-              onChange={e => setAmount(e.target.value)} style={{ marginTop: 5 }} /></label>
+              onChange={e => setAmount(e.target.value)} onBlur={() => touch('amount')} aria-invalid={touched.amount && !!moneyError(amount)} style={{ marginTop: 5 }} />
+            {touched.amount && <FieldError>{moneyError(amount)}</FieldError>}</label>
           <label className="small" style={{ flex: '0 1 90px' }}>Vence dia
             <input className="input" inputMode="numeric" type="number" min="1" max="31" value={dueDay}
-              onChange={e => setDueDay(e.target.value)} style={{ marginTop: 5 }} /></label>
+              onChange={e => setDueDay(e.target.value)} onBlur={() => touch('dueDay')} aria-invalid={touched.dueDay && !!dueDayError(dueDay)} style={{ marginTop: 5 }} />
+            {touched.dueDay && <FieldError>{dueDayError(dueDay)}</FieldError>}</label>
           <label className="small" style={{ flex: '1 1 150px' }}>WhatsApp (DDD + número)
             <input className="input" inputMode="tel" placeholder="Ex.: 27 99999-8888" value={whats}
-              onChange={e => setWhats(e.target.value)} style={{ marginTop: 5 }} /></label>
+              onChange={e => setWhats(formatWhatsapp(e.target.value))} onBlur={() => touch('whats')} aria-invalid={touched.whats && !!whatsappError(whats)} style={{ marginTop: 5 }} />
+            {touched.whats && <FieldError>{whatsappError(whats)}</FieldError>}</label>
         </div>
-        <Button size="sm" variant="primary" style={{ marginTop: 10 }} onClick={() => save(st)}>Salvar mensalidade</Button>
+        <Button size="sm" variant="primary" style={{ marginTop: 10 }} busy={savingId === st.id} onClick={() => save(st)}>{savingId === st.id ? 'Salvando…' : 'Salvar mensalidade'}</Button>
       </div>}
       {st.billing?.history?.length > 0 && <div className="dim" style={{ fontSize: '.72rem', marginTop: 6 }}>
         Histórico: {st.billing.history.slice(0, 6).map(h => monthLabel(h.month) + ' ' + statusLabel(h.status).toLowerCase()).join(' · ')}</div>}
@@ -345,9 +371,9 @@ function AIKeyCard() {
     <label className="small">Chave da API</label>
     <PasswordField autoComplete="off" value={key} onChange={e => setKey(e.target.value)} placeholder={selected.hint} showLabel="Mostrar chave da API" hideLabel="Ocultar chave da API" />
     <div className="row" style={{ gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
-      <Button variant="primary" size="sm" onClick={save} disabled={busy || !key.trim()}>Salvar e ativar</Button>
-      {configured[provider] && <Button size="sm" variant="tinted" onClick={activate} disabled={busy}>Usar este provedor</Button>}
-      {configured[provider] && <Button size="sm" variant="tinted" onClick={remove} disabled={busy}>Remover chave</Button>}
+      <Button variant="primary" size="sm" onClick={save} busy={busy} disabled={!key.trim()}>Salvar e ativar</Button>
+      {configured[provider] && <Button size="sm" variant="tinted" onClick={activate} busy={busy}>Usar este provedor</Button>}
+      {configured[provider] && <Button size="sm" variant="tinted" onClick={remove} busy={busy}>Remover chave</Button>}
     </div>
     <div className="small muted" style={{ marginTop: 10 }}>Provedor em uso: {providers.find(p => p.id === activeProvider)?.name || activeProvider}.</div>
   </div>

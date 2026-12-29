@@ -6,7 +6,8 @@ import { api } from '../lib/api.js'
 import { fmtBRL, monthLabel, statusLabel, statusColor } from '../lib/billing.js'
 import Icon from '../components/Icon.jsx'
 import { SkeletonRows } from '../components/Skeleton.jsx'
-import { Button } from '../components/ui.jsx'
+import { Button, FieldError } from '../components/ui.jsx'
+import { rangeError } from '../lib/validate.js'
 
 // Tela do aluno: a própria mensalidade (valor, vencimento, status, histórico)
 // e a anamnese que ele responde pelo celular. O personal vê os dois no Admin.
@@ -21,6 +22,8 @@ export default function MinhaConta() {
   const [form, setForm] = useState(EMPTY)
   const [savedAt, setSavedAt] = useState('')
   const [busy, setBusy] = useState(false)
+  const [touched, setTouched] = useState({})
+  const touch = k => setTouched(t => ({ ...t, [k]: true }))
 
   useEffect(() => {
     if (!user || user.local) { setBilling(null); return }
@@ -36,12 +39,19 @@ export default function MinhaConta() {
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }))
   const toggleDay = d => setForm(f => ({ ...f, days: f.days.includes(d) ? f.days.filter(x => x !== d) : [...f.days, d] }))
   const save = async () => {
+    setTouched({ weightKg: true, heightCm: true })
+    if (rangeError(form.weightKg, 30, 300, 'o peso') || rangeError(form.heightCm, 100, 250, 'a altura')) return
     setBusy(true)
+    const before = savedAt
+    setSavedAt(new Date().toISOString()) // otimista: mostra salva na hora
     try {
       const r = await api('/api/me/anamnesis', { method: 'PUT', body: JSON.stringify(form) })
       setSavedAt(r.anamnesis.updatedAt)
       toast('Anamnese salva. Seu personal já consegue ver.')
-    } catch (e) { toast(e.message || 'Não foi possível salvar a anamnese.', 'error') }
+    } catch (e) {
+      setSavedAt(before)
+      toast(e.message || 'Não foi possível salvar a anamnese.', 'error')
+    }
     finally { setBusy(false) }
   }
 
@@ -112,11 +122,23 @@ export default function MinhaConta() {
         </div>
       </div>
       <div className="row" style={{ gap: 10 }}>
-        <div style={{ flex: 1 }}>{field('Peso (kg)', 'weightKg', 'Ex.: 80,5')}</div>
-        <div style={{ flex: 1 }}>{field('Altura (cm)', 'heightCm', 'Ex.: 169')}</div>
+        <div style={{ flex: 1 }}>
+          <label className="small">Peso (kg)</label>
+          <input className="input" inputMode="decimal" value={form.weightKg} placeholder="Ex.: 80,5"
+            onChange={e => set('weightKg', e.target.value)} onBlur={() => touch('weightKg')}
+            aria-invalid={touched.weightKg && !!rangeError(form.weightKg, 30, 300, 'o peso')} style={{ marginTop: 5 }} />
+          {touched.weightKg && <FieldError>{rangeError(form.weightKg, 30, 300, 'o peso')}</FieldError>}
+        </div>
+        <div style={{ flex: 1 }}>
+          <label className="small">Altura (cm)</label>
+          <input className="input" inputMode="numeric" value={form.heightCm} placeholder="Ex.: 169"
+            onChange={e => set('heightCm', e.target.value)} onBlur={() => touch('heightCm')}
+            aria-invalid={touched.heightCm && !!rangeError(form.heightCm, 100, 250, 'a altura')} style={{ marginTop: 5 }} />
+          {touched.heightCm && <FieldError>{rangeError(form.heightCm, 100, 250, 'a altura')}</FieldError>}
+        </div>
       </div>
       {field('Algo mais que seu personal deva saber', 'notes', 'Opcional', true)}
-      <Button block variant="primary" icon="check" disabled={busy || user?.local} onClick={save}>
+      <Button block variant="primary" icon="check" busy={busy} disabled={user?.local} onClick={save}>
         {busy ? 'Salvando…' : 'Salvar anamnese'}</Button>
       {user?.local && <div className="small muted" style={{ marginTop: 8 }}>
         Entre na sua conta online para salvar a anamnese para o seu personal ver.</div>}
