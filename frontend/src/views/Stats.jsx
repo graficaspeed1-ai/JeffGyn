@@ -363,6 +363,17 @@ export default function Stats() {
 
     <ContasCard S={S} />
 
+    <div className="card">
+      <h2>Analisar vídeo <span className="dim" style={{ textTransform: 'none', letterSpacing: 0 }}>· nota por repetição</span></h2>
+      <p className="small dim" style={{ margin: '4px 0 12px' }}>
+        Filme uma série e a IA de pose avalia amplitude, tempo de descida, pausa e subida,
+        com o que corrigir. O vídeo não sai do aparelho.
+        {Array.isArray(S.videoAnalyses) && S.videoAnalyses.length > 0 &&
+          <> Última: {S.videoAnalyses[0].exercicioNome}, nota média {S.videoAnalyses[0].notaMedia}/100.</>}
+      </p>
+      <Button variant="primary" icon="video" onClick={() => nav('/analisar')}>Analisar um vídeo</Button>
+    </div>
+
     {S.workouts.length > 0 && <MuscleBalance S={S} />}
     {anyEffort && <EffortCard S={S} />}
 
