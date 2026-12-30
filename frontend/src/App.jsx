@@ -28,6 +28,7 @@ import Admin from './views/Admin.jsx'
 import AdminStudentPlan from './views/AdminStudentPlan.jsx'
 import WorkoutInbox from './components/WorkoutInbox.jsx'
 import MinhaConta from './views/MinhaConta.jsx'
+import VideoAnalysis from './views/VideoAnalysis.jsx'
 import { syncLabel } from './lib/sync.js'
 import { isLocalUser } from './lib/api.js'
 
@@ -89,6 +90,7 @@ function Shell() {
               <Route path="/plan/r/:id" element={<RoutineEdit />} />
               <Route path="/workout" element={<Workout />} />
               <Route path="/stats" element={<Stats />} />
+              <Route path="/analisar" element={<VideoAnalysis />} />
               <Route path="/history" element={<History />} />
               <Route path="/library" element={<Library />} />
               <Route path="/settings" element={<Settings />} />
