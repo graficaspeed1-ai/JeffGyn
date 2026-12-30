@@ -19,7 +19,10 @@ export const DEF = {
   reminder: { on: false, time: '08:00', tz: null }, effort: null,
   // macroGoal: meta diária salva na Calculadora de macros (Stats) —
   // { objetivo, pesoKg, kcal, proteina, carboidrato, gordura, fibra, ts } ou null.
-  macroGoal: null
+  macroGoal: null,
+  // videoAnalyses: resumos salvos do Analisar vídeo (sem o vídeo, que nunca
+  // sai do aparelho) — [{ id, d, ts, exercicio, totalReps, notaMedia, reps… }]
+  videoAnalyses: []
 }
 const clone = o => JSON.parse(JSON.stringify(o))
 
@@ -28,7 +31,7 @@ export function sanitizeState(raw) {
   const base = clone(DEF)
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return base
   const S = Object.assign(base, raw)
-  for (const k of ['bodyweight', 'routines', 'workouts', 'customEx']) if (!Array.isArray(S[k])) S[k] = []
+  for (const k of ['bodyweight', 'routines', 'workouts', 'customEx', 'videoAnalyses']) if (!Array.isArray(S[k])) S[k] = []
   for (const k of ['week', 'dayPlan', 'exWeights', 'profile', 'reminder']) if (!S[k] || typeof S[k] !== 'object' || Array.isArray(S[k])) S[k] = clone(DEF[k])
   return S
 }
