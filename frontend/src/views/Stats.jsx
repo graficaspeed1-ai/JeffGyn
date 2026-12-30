@@ -20,6 +20,148 @@ import { Button, Segmented, SelectRow } from '../components/ui.jsx'
 import { calcMacros, formulaTexto, OBJETIVOS } from '../lib/macros.js'
 import { relacaoCinturaAltura, taxaMetabolicaBasal, umRepMax, gastoCaminhada, ATIVIDADES } from '../lib/contas.js'
 import { useUI } from '../store/useUI.js'
+import { painelResumo, validarRegistroDia } from '../lib/painel.js'
+
+// Painel de dados do treino (lib/painel.js): volume por grupo, planejado ×
+// realizado, constância, evolução de carga, peso rumo à meta, recuperação
+// estimada por grupo e registro opcional de sono/prontidão do dia. Só dados
+// que o JeffGyn já registra — sem relógio, sem número inventado.
+function PainelCard({ S }) {
+  const update = useStore(s => s.update)
+  const [semanas, setSemanas] = useState(4)
+  const p = painelResumo(S, semanas)
+  const hoje = p.prontidao.hoje
+  const [sono, setSono] = useState(() => hoje?.sono ?? '')
+  const [prontidao, setProntidao] = useState(() => hoje?.prontidao ?? '')
+  const [erros, setErros] = useState({})
+  const maxGrupo = Math.max(1, ...p.volume.grupos.map(g => g.series))
+  const maxSem = Math.max(1, ...p.plano.porSemana.flatMap(s => [s.planejado, s.realizado]))
+  const statusTxt = { pronto: 'pronto', recuperando: 'recuperando', recente: 'recém-treinado', 'sem-registro': 'sem registro' }
+  const statusCor = { pronto: 'var(--green, #30d158)', recuperando: 'var(--yellow)', recente: 'var(--label-3)', 'sem-registro': 'var(--label-3)' }
+  const num = v => String(v).replace('.', ',')
+
+  const salvarDia = () => {
+    const v = validarRegistroDia(sono, prontidao)
+    setErros(v.erros)
+    if (!v.ok) return
+    const d = todayISO()
+    update(s => {
+      s.readiness = [...(s.readiness || []).filter(r => r.d !== d),
+        { d, sono: v.sono, prontidao: v.prontidao, ts: Date.now() }]
+        .sort((a, b) => (a.d < b.d ? -1 : 1)).slice(-365)
+    })
+    useUI.getState().toast('Sono e prontidão de hoje salvos')
+  }
+
+  return <div className="card">
+    <h2>Painel <span className="dim" style={{ textTransform: 'none', letterSpacing: 0 }}>· seus dados de treino juntos</span></h2>
+    <Segmented className="seg-range" value={semanas} onChange={setSemanas}
+      options={[{ value: 4, label: '4 semanas' }, { value: 12, label: '12 semanas' }, { value: 0, label: 'Tudo' }]} />
+
+    <div className="row between" style={{ alignItems: 'flex-end', gap: 12, marginTop: 12 }}>
+      <div>
+        <div className="stat-v">{p.constancia.sessoes}</div>
+        <div className="small dim">sessões no período · {num(p.constancia.mediaSemana)}/semana</div>
+      </div>
+      <div style={{ textAlign: 'right' }}>
+        <div className="stat-v">{p.plano.temPlano ? p.plano.realizado + '/' + p.plano.planejado : '—'}</div>
+        <div className="small dim">{p.plano.temPlano
+          ? 'planejado × realizado · ' + p.plano.pct + '%'
+          : 'semana sem treino planejado'}</div>
+      </div>
+    </div>
+    <div className="small dim" style={{ marginTop: 4 }}>
+      Treinou em {p.constancia.semanasAtivas} de {p.constancia.semanas} semanas
+      {p.constancia.pctSemanas !== null && <> ({p.constancia.pctSemanas}%)</>}.
+      {p.plano.temPlano
+        ? ' Planejado conta os dias da sua semana atual no Plano.'
+        : ' Monte a semana no Plano pra comparar planejado × realizado.'}
+    </div>
+
+    {p.plano.porSemana.length > 1 && <>
+      <h4 className="sec" style={{ marginTop: 12 }}>Semana a semana · planejado × realizado</h4>
+      {p.plano.porSemana.map(s => <div key={s.inicio} className="mrow">
+        <span className="nm">{fmtDate(s.inicio)}</span>
+        <span className="bar"><i style={{ width: Math.round(s.realizado / maxSem * 100) + '%' }} /></span>
+        <span className="v">{s.realizado}/{s.planejado}</span>
+      </div>)}
+    </>}
+
+    <h4 className="sec" style={{ marginTop: 12 }}>Volume por grupo muscular</h4>
+    {p.volume.grupos.length ? p.volume.grupos.slice(0, 10).map(g => <div key={g.grupo} className="mrow">
+      <span className="nm">{t(MUSCLE_NAME[g.grupo])}</span>
+      <span className="bar"><i style={{ width: Math.round(g.series / maxGrupo * 100) + '%' }} /></span>
+      <span className="v">{num(g.series)} séries · {num(g.porSemana)}/sem</span>
+    </div>) : <div className="muted small">Nenhum treino registrado no período ainda.</div>}
+
+    <h4 className="sec" style={{ marginTop: 12 }}>Evolução de carga</h4>
+    {p.carga.length ? p.carga.map(e => <div key={e.id} className="mrow">
+      <span className="nm">{EXIDX[e.id] ? exName(EXIDX[e.id]) : e.id}</span>
+      <span className="small dim">{e.sessoes} sessões · melhor {fmtNum(e.melhor)} {S.unit}</span>
+      <span className="v"><b>{fmtNum(e.primeira)} → {fmtNum(e.ultima)} {S.unit}</b>
+        {e.delta !== 0 && <span style={{ color: e.delta > 0 ? 'var(--green, #30d158)' : 'var(--red, #ff453a)' }}>
+          {' '}({e.delta > 0 ? '+' : ''}{num(e.delta)})</span>}</span>
+    </div>) : <div className="muted small">Treine o mesmo exercício 2 vezes ou mais no período pra ver a carga evoluir.</div>}
+
+    <h4 className="sec" style={{ marginTop: 12 }}>Peso rumo à meta</h4>
+    {p.peso ? <>
+      <div className="row between" style={{ alignItems: 'flex-end' }}>
+        <div>
+          <div className="stat-v">{fmtNum(p.peso.atual)} {S.unit}</div>
+          <div className="small dim">última pesagem · {fmtDate(p.peso.dataAtual, true)} ·
+            variação no período {p.peso.variacao > 0 ? '+' : ''}{num(p.peso.variacao)} {S.unit}</div>
+        </div>
+        {p.peso.meta && <div style={{ textAlign: 'right' }}>
+          <div className="stat-v">{fmtNum(p.peso.meta)} {S.unit}</div>
+          <div className="small dim">meta · faltam {num(Math.abs(p.peso.falta))} {S.unit}</div>
+        </div>}
+      </div>
+      {p.peso.pctCaminho !== null && <div className="mrow" style={{ marginTop: 8 }}>
+        <span className="bar" style={{ flex: 1, width: 'auto' }}><i style={{ width: p.peso.pctCaminho + '%' }} /></span>
+        <span className="v">{p.peso.pctCaminho}% do caminho</span></div>}
+      {!p.peso.meta && <div className="small dim" style={{ marginTop: 4 }}>
+        Defina a meta no cartão Peso corporal, aqui embaixo.</div>}
+    </> : <div className="muted small">Nenhuma pesagem registrada ainda — registre no cartão Peso corporal.</div>}
+
+    <h4 className="sec" style={{ marginTop: 12 }}>Recuperação estimada por grupo</h4>
+    <div className="small dim" style={{ marginBottom: 6 }}>
+      Pelos dias desde o último treino de cada grupo — estimativa, não mede seu corpo.
+    </div>
+    {p.recuperacao.filter(g => g.status !== 'sem-registro').slice(0, 12).map(g => <div key={g.grupo} className="mrow">
+      <span className="nm">{t(MUSCLE_NAME[g.grupo])}</span>
+      <span className="small dim">{g.dias === 0 ? 'treinou hoje' : g.dias === 1 ? 'ontem' : 'há ' + g.dias + ' dias'}</span>
+      <span className="v" style={{ color: statusCor[g.status] }}><b>{statusTxt[g.status]}</b></span>
+    </div>)}
+    {p.recuperacao.every(g => g.status === 'sem-registro') &&
+      <div className="muted small">Sem treino registrado ainda pra estimar.</div>}
+
+    <h4 className="sec" style={{ marginTop: 12 }}>Sono e prontidão de hoje</h4>
+    <div className="small dim" style={{ marginBottom: 8 }}>
+      {p.prontidao.registros
+        ? <>Média de 7 dias: sono {p.prontidao.mediaSono7d !== null ? num(p.prontidao.mediaSono7d) + ' h' : '—'} ·
+            prontidão {p.prontidao.mediaProntidao7d !== null ? num(p.prontidao.mediaProntidao7d) + '/5' : '—'}.</>
+        : 'Opcional: registre como dormiu e como está pra treinar. Fica salvo na sua conta.'}
+    </div>
+    <div className="row" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+      <label className="small dim" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+        Sono (horas)
+        <input className="input" type="number" inputMode="decimal" min="0" max="16" step="0.5"
+          placeholder="Ex.: 7,5" style={{ width: 100 }} value={sono}
+          onChange={e => { setSono(e.target.value); setErros(x => ({ ...x, sono: undefined, geral: undefined })) }} />
+      </label>
+      <label className="small dim" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+        Prontidão (1–5)
+        <Segmented value={prontidao === '' ? null : Number(prontidao)}
+          onChange={v => { setProntidao(v); setErros(x => ({ ...x, prontidao: undefined, geral: undefined })) }}
+          options={[1, 2, 3, 4, 5].map(n => ({ value: n, label: String(n) }))} />
+      </label>
+      <Button size="sm" variant="primary" onClick={salvarDia}>Salvar hoje</Button>
+    </div>
+    {(erros.sono || erros.prontidao || erros.geral) &&
+      <div className="small" style={{ color: 'var(--red, #ff453a)', marginTop: 6 }}>
+        {erros.sono || erros.prontidao || erros.geral}</div>}
+  </div>
+}
 
 // Calculadora de calorias/macros pelo peso (lib/macros.js): ganho de massa,
 // recomposição (fórmula do @romeusantana) e perda de gordura. O peso vem
@@ -353,6 +495,8 @@ export default function Stats() {
       <div className="tile"><div className="l"><Icon name="flame" />{t('Week streak')}</div><div className="v">{streakWeeks(S)}</div></div>
       <div className="tile"><div className="l"><Icon name="scale" />{t('Weight 30d')}</div><div className="v" style={{ fontSize: 22, color: bwDelta30 === null ? 'inherit' : bwDeltaColor(bwDelta30, (lastBW(S) || {}).w || 0) }}>{bwDelta30 === null ? '—' : (bwDelta30 > 0 ? '+' : '') + fmtNum(bwDelta30) + ' ' + S.unit}</div></div>
     </div>
+
+    <PainelCard S={S} />
 
     <div className="card">
       <h2>{t('Activity — last 12 months')} <span className="dim" style={{ textTransform: 'none', letterSpacing: 0 }}>· {t('by time trained')}</span></h2>
