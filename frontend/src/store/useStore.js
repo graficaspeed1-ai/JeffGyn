@@ -25,7 +25,10 @@ export const DEF = {
   videoAnalyses: [],
   // readiness: registro opcional do dia no Painel (Estatísticas) —
   // [{ d, sono (horas|null), prontidao (1–5|null), ts }], um por dia.
-  readiness: []
+  readiness: [],
+  // somatotipoQuiz: resultado salvo do quiz de tipo de corpo (Estatísticas) —
+  // { respostas, resultado, ts } ou null. Refazer sobrescreve.
+  somatotipoQuiz: null
 }
 const clone = o => JSON.parse(JSON.stringify(o))
 
@@ -36,6 +39,8 @@ export function sanitizeState(raw) {
   const S = Object.assign(base, raw)
   for (const k of ['bodyweight', 'routines', 'workouts', 'customEx', 'videoAnalyses', 'readiness']) if (!Array.isArray(S[k])) S[k] = []
   for (const k of ['week', 'dayPlan', 'exWeights', 'profile', 'reminder']) if (!S[k] || typeof S[k] !== 'object' || Array.isArray(S[k])) S[k] = clone(DEF[k])
+  if (!S.somatotipoQuiz || typeof S.somatotipoQuiz !== 'object' || Array.isArray(S.somatotipoQuiz)
+    || !S.somatotipoQuiz.respostas || typeof S.somatotipoQuiz.respostas !== 'object') S.somatotipoQuiz = null
   return S
 }
 function loadState() {
