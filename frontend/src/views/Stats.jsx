@@ -21,6 +21,7 @@ import { calcMacros, formulaTexto, OBJETIVOS } from '../lib/macros.js'
 import { relacaoCinturaAltura, taxaMetabolicaBasal, umRepMax, gastoCaminhada, ATIVIDADES } from '../lib/contas.js'
 import { useUI } from '../store/useUI.js'
 import { painelResumo, validarRegistroDia } from '../lib/painel.js'
+import SomatotipoQuiz from '../components/SomatotipoQuiz.jsx'
 
 // Painel de dados do treino (lib/painel.js): volume por grupo, planejado ×
 // realizado, constância, evolução de carga, peso rumo à meta, recuperação
@@ -506,6 +507,8 @@ export default function Stats() {
     <MacrosCard S={S} />
 
     <ContasCard S={S} />
+
+    <SomatotipoQuiz S={S} />
 
     <div className="card">
       <h2>Analisar vídeo <span className="dim" style={{ textTransform: 'none', letterSpacing: 0 }}>· nota por repetição</span></h2>
