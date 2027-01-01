@@ -22,6 +22,8 @@ import { relacaoCinturaAltura, taxaMetabolicaBasal, umRepMax, gastoCaminhada, AT
 import { useUI } from '../store/useUI.js'
 import { painelResumo, validarRegistroDia } from '../lib/painel.js'
 import SomatotipoQuiz from '../components/SomatotipoQuiz.jsx'
+import MetaAnualCard from '../components/MetaAnualCard.jsx'
+import TabataCard from '../components/TabataCard.jsx'
 
 // Painel de dados do treino (lib/painel.js): volume por grupo, planejado ×
 // realizado, constância, evolução de carga, peso rumo à meta, recuperação
@@ -496,6 +498,10 @@ export default function Stats() {
       <div className="tile"><div className="l"><Icon name="flame" />{t('Week streak')}</div><div className="v">{streakWeeks(S)}</div></div>
       <div className="tile"><div className="l"><Icon name="scale" />{t('Weight 30d')}</div><div className="v" style={{ fontSize: 22, color: bwDelta30 === null ? 'inherit' : bwDeltaColor(bwDelta30, (lastBW(S) || {}).w || 0) }}>{bwDelta30 === null ? '—' : (bwDelta30 > 0 ? '+' : '') + fmtNum(bwDelta30) + ' ' + S.unit}</div></div>
     </div>
+
+    <MetaAnualCard S={S} />
+
+    <TabataCard S={S} />
 
     <PainelCard S={S} />
 
