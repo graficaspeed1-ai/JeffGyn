@@ -31,7 +31,7 @@ import TabataCard from '../components/TabataCard.jsx'
 // que o JeffGyn já registra — sem relógio, sem número inventado.
 function PainelCard({ S }) {
   const update = useStore(s => s.update)
-  const [semanas, setSemanas] = useState(4)
+  const [semanas, setSemanas] = useState('30d')
   const p = painelResumo(S, semanas)
   const hoje = p.prontidao.hoje
   const [sono, setSono] = useState(() => hoje?.sono ?? '')
@@ -59,7 +59,31 @@ function PainelCard({ S }) {
   return <div className="card">
     <h2>Painel <span className="dim" style={{ textTransform: 'none', letterSpacing: 0 }}>· seus dados de treino juntos</span></h2>
     <Segmented className="seg-range" value={semanas} onChange={setSemanas}
-      options={[{ value: 4, label: '4 semanas' }, { value: 12, label: '12 semanas' }, { value: 0, label: 'Tudo' }]} />
+      options={[{ value: '30d', label: '30 dias' }, { value: 4, label: '4 semanas' },
+        { value: 12, label: '12 semanas' }, { value: 0, label: 'Tudo' }]} />
+
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(118px, 1fr))', gap: 10, marginTop: 12 }}>
+      <div>
+        <div className="stat-v">{p.prontidaoDash.scoreHoje !== null ? p.prontidaoDash.scoreHoje : '—'}
+          <span className="small dim">/100</span></div>
+        <div className="small dim">prontidão de hoje{p.prontidaoDash.scoreHoje === null
+          ? ' · registre sono/prontidão abaixo' : ' · do seu registro'}</div>
+      </div>
+      <div>
+        <div className="stat-v">{p.prontidaoDash.mediaSono !== null ? num(p.prontidaoDash.mediaSono) + ' h' : '—'}</div>
+        <div className="small dim">sono médio no período
+          {p.prontidaoDash.tendenciaSono !== null && <> · {p.prontidaoDash.tendenciaSono > 0 ? '+' : ''}
+            {num(p.prontidaoDash.tendenciaSono)} h na semana</>}</div>
+      </div>
+      <div>
+        <div className="stat-v">{p.recuperacaoResumo.pct !== null ? p.recuperacaoResumo.pct + '%' : '—'}</div>
+        <div className="small dim">recuperação muscular estimada · {p.recuperacaoResumo.prontos} grupos prontos</div>
+      </div>
+      <div>
+        <div className="stat-v">{p.plano.temPlano ? p.plano.pct + '%' : '—'}</div>
+        <div className="small dim">planejado cumprido · {p.plano.realizado}/{p.plano.planejado} sessões</div>
+      </div>
+    </div>
 
     <div className="row between" style={{ alignItems: 'flex-end', gap: 12, marginTop: 12 }}>
       <div>
@@ -132,11 +156,70 @@ function PainelCard({ S }) {
     </div>
     {p.recuperacao.filter(g => g.status !== 'sem-registro').slice(0, 12).map(g => <div key={g.grupo} className="mrow">
       <span className="nm">{t(MUSCLE_NAME[g.grupo])}</span>
+      <span className="bar"><i style={{ width: g.pct + '%', background: statusCor[g.status] }} /></span>
       <span className="small dim">{g.dias === 0 ? 'treinou hoje' : g.dias === 1 ? 'ontem' : 'há ' + g.dias + ' dias'}</span>
-      <span className="v" style={{ color: statusCor[g.status] }}><b>{statusTxt[g.status]}</b></span>
+      <span className="v" style={{ color: statusCor[g.status] }}><b>{g.pct}% · {statusTxt[g.status]}</b></span>
     </div>)}
     {p.recuperacao.every(g => g.status === 'sem-registro') &&
       <div className="muted small">Sem treino registrado ainda pra estimar.</div>}
+
+    <h4 className="sec" style={{ marginTop: 12 }}>Evolução do sono e da prontidão</h4>
+    {p.prontidaoDash.serie.some(r => r.sono !== null) ? <>
+      <div className="chart"><LineChart h={130} unit="h" color="var(--blue)"
+        points={p.prontidaoDash.serie.filter(r => r.sono !== null)
+          .map(r => ({ t: new Date(r.d + 'T12:00:00').getTime(), y: r.sono, d: r.d,
+            note: r.prontidao !== null ? 'prontidão ' + r.prontidao + '/5' : undefined }))} /></div>
+      <div className="small dim" style={{ marginTop: 4 }}>
+        {p.prontidaoDash.registros} dias registrados no período · {p.prontidaoDash.noites7h} de{' '}
+        {p.prontidaoDash.noitesRegistradas} noites com 7 h ou mais
+        {p.prontidaoDash.mediaProntidao !== null && <> · prontidão média {num(p.prontidaoDash.mediaProntidao)}/5</>}
+        {p.prontidaoDash.correlacao !== null && <> · relação sono × prontidão:{' '}
+          {p.prontidaoDash.correlacao >= 0.5 ? 'dormir mais, prontidão maior'
+            : p.prontidaoDash.correlacao <= -0.5 ? 'inversa no período' : 'fraca no período'}</>}.
+      </div>
+    </> : <div className="muted small">Registre o sono abaixo por alguns dias pra ver a evolução aqui.</div>}
+
+    <h4 className="sec" style={{ marginTop: 12 }}>Corrida e cardio</h4>
+    {p.cardio.sessoes ? <>
+      <div className="row between" style={{ alignItems: 'flex-end', gap: 12 }}>
+        <div>
+          <div className="stat-v">{num(p.cardio.totalKm)} km</div>
+          <div className="small dim">{p.cardio.sessoes} sessões · {p.cardio.totalMin} min no período</div>
+        </div>
+        <div style={{ textAlign: 'right' }}>
+          <div className="stat-v">{p.cardio.paceMedio !== null ? num(p.cardio.paceMedio) : '—'}
+            <span className="small dim"> min/km</span></div>
+          <div className="small dim">pace médio · maior sessão {num(p.cardio.maiorKm)} km</div>
+        </div>
+      </div>
+      {p.cardio.modalidades.map(m => <div key={m.modalidade} className="mrow">
+        <span className="nm" style={{ textTransform: 'capitalize' }}>{m.modalidade}</span>
+        <span className="bar"><i style={{ width: Math.round(m.min / Math.max(1, p.cardio.totalMin) * 100) + '%' }} /></span>
+        <span className="v">{m.min} min · {num(m.km)} km</span>
+      </div>)}
+    </> : <div className="muted small">Nenhum cardio registrado no período — corrida, caminhada e bike entram aqui
+      pelos minutos e velocidade que você registrar no treino.</div>}
+
+    <h4 className="sec" style={{ marginTop: 12 }}>Zonas de intensidade</h4>
+    <div className="small dim" style={{ marginBottom: 6 }}>
+      Sem relógio: força pelo esforço que você registra (RIR/RPE) e cardio pela velocidade.
+    </div>
+    {p.zonas.forca.avaliadas > 0 ? <>
+      <div className="small dim">Força · {p.zonas.forca.avaliadas} séries avaliadas de {p.zonas.forca.total}</div>
+      {p.zonas.forca.zonas.map(z => <div key={z.zona} className="mrow">
+        <span className="nm" style={{ textTransform: 'capitalize' }}>{z.zona}</span>
+        <span className="bar"><i style={{ width: z.pct + '%' }} /></span>
+        <span className="v">{z.valor} séries · {z.pct}%</span>
+      </div>)}
+    </> : <div className="muted small">Ative RIR ou RPE nas configurações e avalie as séries pra ver as zonas de força.</div>}
+    {p.zonas.cardio.min > 0 && <>
+      <div className="small dim" style={{ marginTop: 6 }}>Cardio · {p.zonas.cardio.min} min com velocidade</div>
+      {p.zonas.cardio.zonas.map(z => <div key={z.zona} className="mrow">
+        <span className="nm" style={{ textTransform: 'capitalize' }}>{z.zona}</span>
+        <span className="bar"><i style={{ width: z.pct + '%' }} /></span>
+        <span className="v">{z.valor} min · {z.pct}%</span>
+      </div>)}
+    </>}
 
     <h4 className="sec" style={{ marginTop: 12 }}>Sono e prontidão de hoje</h4>
     <div className="small dim" style={{ marginBottom: 8 }}>
