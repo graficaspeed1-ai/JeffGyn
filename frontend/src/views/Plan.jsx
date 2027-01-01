@@ -14,12 +14,14 @@ import { exOr, exName } from '../lib/exercises.js'
 import { exLine } from '../lib/history.js'
 import { api } from '../lib/api.js'
 import { allExercises } from '../lib/exercises.js'
+import { deleteRoutineFromState } from '../lib/routineAdmin.js'
 import { defaultOpenIds, toggleOpenId, readStoredOpen, storeOpen, openAllIds, closeAllIds, routineSets } from '../lib/accordion.js'
 
 export default function Plan() {
   const nav = useNavigate()
   const S = useStore(s => s.S)
   const update = useStore(s => s.update)
+  const user = useStore(s => s.user)
   const [section, setSection] = useState('plan')
   const [openIds, setOpenIds] = useState(() => defaultOpenIds(S.routines, S.week, new Date().getDay(), readStoredOpen('jeffgyn-plan-open')))
   const [aiInstructions, setAiInstructions] = useState('')
@@ -42,6 +44,13 @@ export default function Plan() {
       })
       useUI.getState().toast(dupCount + ' duplicada(s) removida(s)')
     }
+  })
+
+  const deleteRoutine = r => confirmSheet({
+    title: 'Excluir o treino “' + r.name + '”?',
+    message: 'Somente administrador. O treino “' + r.name + '” será excluído da lista. Dias da semana que apontam para ele viram Descanso; histórico e os outros treinos ficam preservados.',
+    confirmText: 'Excluir “' + r.name + '”', danger: true,
+    onConfirm: () => { update(s => deleteRoutineFromState(s, r.id)); useUI.getState().toast('Treino “' + r.name + '” excluído') }
   })
 
   const addRoutine = () => {
@@ -107,6 +116,7 @@ export default function Plan() {
         <div className="list">{routines.map(r => <div key={r.id} className="item" onClick={() => nav('/plan/r/' + r.id)}>
           <span className="lrow-i"><Icon name={glyphOf(r.emoji)} /></span>
           <div className="grow"><div className="tt">{r.name}</div><div className="ss">{exCount(r.ex.length)}</div></div>
+          {user?.admin && <button className="iconbtn" style={{ color: 'var(--red)', flexShrink: 0 }} aria-label={'Excluir treino ' + r.name} title={'Excluir treino ' + r.name} onClick={e => { e.stopPropagation(); deleteRoutine(r) }}><Icon name="trash" /></button>}
           <Icon name="chevronRight" className="chev" /></div>)}</div>
       </div>) : <>
         <div className="empty"><div className="ico"><Icon name="clipboard" /></div>{t('No routines yet.')}<br />{t('Create one or load the starter plan.')}</div>
@@ -174,6 +184,7 @@ export default function Plan() {
               }) : <div className="small dim">Esta ficha ainda não tem exercícios.</div>}
               <div className="row" style={{ marginTop: 10, gap: 8 }}>
                 <Button size="sm" variant="tinted" icon="pencil" onClick={() => nav('/plan/r/' + r.id)}>Editar ficha</Button>
+                {user?.admin && <Button size="sm" variant="tinted" icon="trash" onClick={() => deleteRoutine(r)}>Excluir treino</Button>}
                 <Button size="sm" variant="tinted" icon="chevronUp" onClick={() => togglePreview(r.id)}>Minimizar</Button>
               </div>
             </div>}

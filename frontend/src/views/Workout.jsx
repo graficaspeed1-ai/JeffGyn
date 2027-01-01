@@ -14,14 +14,23 @@ import Icon from '../components/Icon.jsx'
 import { Button, Check, NumberField } from '../components/ui.jsx'
 import { nextPrescription, applyPrescription } from '../lib/progression.js'
 import { glyphOf } from '../lib/glyphs.js'
+import { deleteRoutineFromState, exerciseNavItems } from '../lib/routineAdmin.js'
 
 /* ---------- start chooser (no active workout) ---------- */
 function StartChooser() {
   const nav = useNavigate()
   const S = useStore(s => s.S)
+  const update = useStore(s => s.update)
+  const user = useStore(s => s.user)
   const todayR = effectiveRoutine(S, todayISO())
   const todayOvr = S.dayPlan[todayISO()] !== undefined
   const others = S.routines.filter(r => r !== todayR)
+  const deleteRoutine = r => confirmSheet({
+    title: 'Excluir o treino “' + r.name + '”?',
+    message: 'Somente administrador. O treino “' + r.name + '” será excluído da aba Treino. Dias da semana que apontam para ele viram Descanso; histórico e os outros treinos ficam preservados.',
+    confirmText: 'Excluir “' + r.name + '”', danger: true,
+    onConfirm: () => { update(s => deleteRoutineFromState(s, r.id)); useUI.getState().toast('Treino “' + r.name + '” excluído') }
+  })
   return <div className="narrow">
     <div className="hdr"><div><h1>{t('Start workout')}</h1><div className="sub">{t(DAYN[new Date().getDay()])} — {todayR ? t('today is {0}', todayR.name) : t('rest day, but no one’s stopping you')}</div></div></div>
     {todayR && <div className="card" style={{ borderColor: 'var(--acc)' }}>
@@ -31,11 +40,13 @@ function StartChooser() {
         <span className="lrow-i" style={{ width: 38, height: 38, borderRadius: 8, fontSize: 22 }}><Icon name={glyphOf(todayR.emoji)} /></span>
       </div>
       <Button variant="primary" icon="play" onClick={() => startFlow(todayR.id)}>{t('Start {0}', todayR.name)}</Button>
+      {user?.admin && <><div style={{ height: 8 }} /><Button icon="trash" onClick={() => deleteRoutine(todayR)}>Excluir treino (administrador)</Button></>}
     </div>}
     {others.length > 0 && <><h4 className="sec">{t('Other routines')}</h4>
       <div className="list">{others.map(r => <div key={r.id} className="item" onClick={() => startFlow(r.id)}>
         <span className="lrow-i"><Icon name={glyphOf(r.emoji)} /></span>
         <div className="grow"><div className="tt">{r.name}</div><div className="ss">{exCount(r.ex.length)}</div></div>
+        {user?.admin && <button className="iconbtn" style={{ color: 'var(--red)', flexShrink: 0 }} aria-label={'Excluir treino ' + r.name} title={'Excluir treino ' + r.name} onClick={e => { e.stopPropagation(); deleteRoutine(r) }}><Icon name="trash" /></button>}
         <span className="tag acc">{t('Start')}</span></div>)}</div></>}
     <div style={{ height: 14 }} />
     <Button icon="shuffle" onClick={() => startFlow(null)}>{t('Freestyle workout (pick as you go)')}</Button>
@@ -258,6 +269,13 @@ function ActiveWorkout() {
       <button className="iconbtn" style={{ color: 'var(--acc)' }} aria-label={t('Finish')} onClick={finishWorkout}><Icon name="check" /></button>
     </div>
     <div className="wprog"><i style={{ width: (total ? done / total * 100 : 0) + '%' }} /></div>
+    {A.entries.length > 0 && <nav className="exnav" aria-label="Navegar entre exercícios">
+      {exerciseNavItems(units, A.entries, unitIdx).map(item => <button key={item.unitIdx} type="button"
+        className={'exnav-n' + (item.current ? ' current' : '') + (item.done ? ' done' : '')}
+        aria-current={item.current ? 'true' : undefined}
+        aria-label={'Ir para exercício ' + item.number + (item.superset ? ' (superset)' : '') + (item.done ? ', concluído' : '')}
+        onClick={() => update(s => { s.active.cur = item.entryIdx })}>{item.number}</button>)}
+    </nav>}
 
     {A.entries.length ? <>
       <div className="muted small" style={{ marginBottom: 6 }}>{isSuperset ? t('Superset {0} / {1}', unitIdx + 1, units.length) : t('Exercise {0} / {1}', unitIdx + 1, units.length)}</div>
