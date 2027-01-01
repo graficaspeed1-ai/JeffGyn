@@ -23,7 +23,7 @@ export default function Media({ ex, id, compact, minimizable }) {
   if (!ex.gif && !has3d(ex.id)) return null
   const mini = minimizable && gifSize === 'mini'
   const toggleSize = e => { e.stopPropagation(); update(s => { s.gifSize = mini ? 'full' : 'mini' }) }
-  const show3d = view3d && has3d(ex.id) && !mini
+  const show3d = view3d && !mini
   return (
     <>
       {show3d ? (
@@ -45,7 +45,7 @@ export default function Media({ ex, id, compact, minimizable }) {
           )}
         </div>
       ) : null}
-      {has3d(ex.id) && !mini && (
+      {!mini && (
         <div className="ex3d-tabs" role="tablist" aria-label={t('Exercise view')}>
           <button role="tab" aria-selected={!show3d} className={'chip' + (!show3d ? ' on' : '')}
             onClick={() => setView3d(false)}>{t('Animation')}</button>

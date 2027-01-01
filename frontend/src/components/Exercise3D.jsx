@@ -29,7 +29,19 @@ export default function Exercise3D({ ex, onFail }) {
   const [speed, setSpeed] = useState(1)
   const [muscle, setMuscle] = useState(0)
   const [mistake, setMistake] = useState(null)
-  const entry = data.map[ex.id]
+  // 3D em todos os treinos: sem clip mapeado, usa o clip mais próximo pelo
+  // músculo-alvo, marcado como aproximação (nunca como exato).
+  const TG_MUSCLE = { abs:'Core', waist:'Core', quads:'Quads', glutes:'Glutes', hamstrings:'Hamstrings',
+    calves:'Calves', pectorals:'Chest', lats:'Lats', 'upper back':'Upper Back', spine:'Lower Back',
+    traps:'Traps', biceps:'Biceps', triceps:'Triceps', forearms:'Forearms', delts:'Side Delts',
+    adductors:'Adductors', abductors:'Abductors', 'cardiovascular system':'Quads', neck:'Neck' }
+  let entry = data.map[ex.id]
+  if (!entry) {
+    const alvo = TG_MUSCLE[ex.tg] || 'Core'
+    const achado = Object.entries(data.clips).find(([, c]) => c.muscles[0]?.name === alvo)
+      || Object.entries(data.clips).find(([, c]) => c.muscles.some(m => m.name === alvo))
+    if (achado) entry = { ttf: achado[0], tipo: 'aproximado', obs: 'Sem 3D exato deste exercício — mostrando movimento do mesmo músculo' }
+  }
   const clip = entry ? data.clips[entry.ttf] : null
 
   useEffect(() => {
